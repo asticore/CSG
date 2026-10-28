@@ -1,0 +1,28 @@
+name: CI
+
+# Runs on pull requests: type-check and prove the migrations apply cleanly to a fresh database.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Migrations apply to a fresh local database
+        run: npx wrangler d1 migrations apply csg --local
+      - name: Migration files are append-only
+        run: |
+          git fetch origin "${{ github.base_ref }}" --depth=1
+          changed=$(git diff --name-status "origin/${{ github.base_ref }}" -- migrations | grep -v '^A' || true)
+          if [ -n "$changed" ]; then echo "Existing migrations must not be edited or deleted - add a new file instead:"; echo "$changed"; exit 1; fi

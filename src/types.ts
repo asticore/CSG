@@ -1,0 +1,21 @@
+export interface Env {
+  DB: D1Database;
+  FILES: R2Bucket;
+  ASSETS: Fetcher;
+  BASE_URL: string;
+  /** wrangler secret - signs sessions and cookies. */
+  BETTER_AUTH_SECRET: string;
+  /** wrangler secret - one-time token that allows creating the very first admin. */
+  SETUP_TOKEN?: string;
+}
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  banned?: boolean | null;
+  mustChangePassword?: boolean | null;
+}
+
+export type AppEnv = { Bindings: Env; Variables: { user: AuthUser } };

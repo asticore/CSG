@@ -1,2 +1,61 @@
-# CSG
-This is a hidden temporary repository for CSG QLD
+# CSG Portal
+
+Private volunteer / staff portal for CSG QLD (roster, volunteers, facilities, hours, reviews).
+Runs on Cloudflare Workers at **https://csg.australianjews.com**.
+
+| Piece | What |
+|---|---|
+| Frontend | `public/` - static app (`app.js`, `me.js`, `login.js`), no build step |
+| API | `src/` - Hono Worker (`worker.ts`), Better Auth for sign-in |
+| Database | Cloudflare D1 `csg` - schema in `migrations/` |
+| Files / backups | Cloudflare R2 bucket `csg` (nightly JSON backups, last 30 kept) |
+| Deploy | GitHub Actions on push to `main` (`.github/workflows/deploy.yml`) |
+
+## Who can do what
+* **Administrators** - the full portal (roster, volunteers, facilities, hours, reviews, settings, **Logins**).
+* **Volunteers** - sign in and see only their own shifts and profile; they can edit their own contact and emergency details.
+* There is **no public sign-up**. Admins create logins in **Logins** (or from a volunteer's Edit screen) and hand over a one-time temporary password. The person must set their own password at first sign-in.
+
+Volunteers/employees are the `staff` records. Each has a profile (contact, emergency contact, tags, custom fields you define in Settings, licences, availability) and can be linked to a login.
+
+## Security
+* Cloudflare custom domain only (`workers.dev` and preview URLs are off). Nothing - not even JS/CSS - is served without a valid session except the login page.
+* Better Auth sessions: HttpOnly + Secure + SameSite=Lax cookies, 7-day sliding expiry, no cookie cache (disabling a login or changing a role takes effect immediately).
+* Passwords: PBKDF2-SHA256, 12+ characters with upper/lower/number; temporary passwords are random and forced to change.
+* Sign-in throttling: 5/min per IP (Better Auth, stored in D1), 8 failures per email and 40 per IP then a 15-minute lockout.
+* Same-origin checks on every write, strict CSP (no inline scripts, no third-party scripts - Leaflet is vendored), HSTS, `X-Frame-Options: DENY`, `nosniff`.
+* **Not indexed**: `robots.txt` disallows everything, `X-Robots-Tag: noindex...` on every response, `<meta name="robots">` on pages, and the site is unreachable without a login anyway.
+* Every sign-in, failed sign-in, data save and admin action is written to `audit_log` (Logins -> Activity log).
+* Admin API routes verify the role server-side on each request; volunteers can only read/update their own linked record.
+
+## First-time setup (once)
+1. **GitHub secrets** (repo -> Settings -> Secrets and variables -> Actions):
+   * `CLOUDFLARE_API_TOKEN` - create at dash.cloudflare.com/profile/api-tokens from the *Edit Cloudflare Workers* template, then add **D1: Edit**, **Workers R2 Storage: Edit** and **Zone: DNS: Edit** + **Workers Routes: Edit** for the `australianjews.com` zone.
+   * `CLOUDFLARE_ACCOUNT_ID` - shown on the Workers & Pages overview page.
+   * `BETTER_AUTH_SECRET` - a random 32+ character string: `openssl rand -base64 48`
+   * `SETUP_TOKEN` - another random string (24+ chars) used once to create the first admin.
+2. Merge to `main` (or run the *Deploy* workflow). It applies the migrations, deploys the Worker, attaches `csg.australianjews.com` (DNS + certificate are created automatically because the domain is in your Cloudflare account) and uploads the secrets.
+3. Open **https://csg.australianjews.com/setup**, enter the setup token and create the first admin. The page 404s forever once any user exists. You can then delete the `SETUP_TOKEN` secret.
+4. Sign in -> **Volunteers** -> import your CSV / add people -> **Logins** -> *Create logins for N volunteers with an email*.
+
+Optional extra layer: put **Cloudflare Access** (Zero Trust) in front of `csg.australianjews.com` for a second factor/one-time-PIN before the login page is even reachable.
+
+## Working on it (for collaborators)
+```bash
+npm install
+cp .dev.vars.example .dev.vars   # local secrets
+npm run dev                      # applies migrations to a local D1 and serves http://localhost:8787
+```
+Create the first local admin at http://localhost:8787/setup with email `admin@example.com` (token from `.dev.vars`). In production, setup only accepts the `ADMIN_EMAIL` set in `wrangler.jsonc`.
+
+### Adding a table / changing the schema
+```bash
+npm run db:new add_my_table      # creates migrations/0003_add_my_table.sql
+```
+Write plain SQL in that file (`CREATE TABLE ...`), commit, open a PR, merge to `main`. **The deploy workflow runs `wrangler d1 migrations apply csg --remote` automatically**, so the new table appears in production with the deploy. Rules:
+* Never edit or delete an existing migration (CI enforces this) - add a new one.
+* Prefer additive changes (new tables / nullable columns). Test with `npm run db:migrate:local`.
+* Most new *fields* on volunteers, facilities or shifts need no migration at all - each record keeps its full JSON in `data`.
+
+### Sharing the repo
+Repo -> Settings -> Collaborators -> add them with **Write** access. Protect `main` (Settings -> Branches) so changes go through a PR and the CI check. Collaborators never need Cloudflare access: only the GitHub secrets deploy.

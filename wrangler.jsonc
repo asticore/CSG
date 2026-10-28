@@ -27,6 +27,6 @@
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "csg" }],
   // Nightly backup to R2 at 02:00 Brisbane time (16:00 UTC).
   "triggers": { "crons": ["0 16 * * *"] },
-  "vars": { "BASE_URL": "https://csg.australianjews.com" },
+  "vars": { "BASE_URL": "https://csg.australianjews.com", "ADMIN_EMAIL": "matthewpeterman92@gmail.com" },
   "observability": { "enabled": true }
 }

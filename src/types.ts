@@ -3,6 +3,8 @@ export interface Env {
   FILES: R2Bucket;
   ASSETS: Fetcher;
   BASE_URL: string;
+  /** The only email allowed to run first-time setup. */
+  ADMIN_EMAIL: string;
   /** wrangler secret - signs sessions and cookies. */
   BETTER_AUTH_SECRET: string;
   /** wrangler secret - one-time token that allows creating the very first admin. */

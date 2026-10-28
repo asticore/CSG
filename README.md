@@ -46,7 +46,7 @@ npm install
 cp .dev.vars.example .dev.vars   # local secrets
 npm run dev                      # applies migrations to a local D1 and serves http://localhost:8787
 ```
-Create the first local admin at http://localhost:8787/setup (token from `.dev.vars`).
+Create the first local admin at http://localhost:8787/setup with email `admin@example.com` (token from `.dev.vars`). In production, setup only accepts the `ADMIN_EMAIL` set in `wrangler.jsonc`.
 
 ### Adding a table / changing the schema
 ```bash

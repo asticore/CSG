@@ -84,6 +84,7 @@ app.post('/api/setup', async (c) => {
   const name = str(b?.name, 100);
   const pw = typeof b?.password === 'string' ? b.password : '';
   if (!isEmail(email) || !name) return c.json({ error: 'Enter a name and a valid email.' }, 400);
+  if (email !== c.env.ADMIN_EMAIL.toLowerCase()) return c.json({ error: 'Setup is not available.' }, 403);
   const weak = checkPasswordStrength(pw);
   if (weak) return c.json({ error: weak }, 400);
   const id = crypto.randomUUID().replace(/-/g, '');

@@ -22,7 +22,10 @@ Volunteers/employees are the `staff` records. Each has a profile (contact, emerg
 * Cloudflare custom domain only (`workers.dev` and preview URLs are off). Nothing - not even JS/CSS - is served without a valid session except the login page.
 * Better Auth sessions: HttpOnly + Secure + SameSite=Lax cookies, 7-day sliding expiry, no cookie cache (disabling a login or changing a role takes effect immediately).
 * Passwords: PBKDF2-SHA256, 12+ characters with upper/lower/number; temporary passwords are random and forced to change.
-* Sign-in throttling: 5/min per IP (Better Auth, stored in D1), 8 failures per email and 40 per IP then a 15-minute lockout.
+* Sign-in throttling: 5/min per IP (Better Auth, stored in D1), then a 15-minute lockout after 8 failures for an email from one IP, 40 for an email from anywhere, or 40 from one IP. (A stranger cannot lock you out of your own account with a few guesses.)
+* Only `sign-in/email` and `sign-out` of Better Auth's API are reachable; everything else (sign-up, change-email, admin plugin routes, session listing) returns 404. The session token is never returned in a response body, only in the HttpOnly cookie.
+* Request-size caps (4 MB for data saves, 20 KB elsewhere), per-user limit on volunteer profile edits, generic error responses, and spreadsheet-formula neutralising in CSV exports (a volunteer cannot plant `=cmd` in their phone number).
+* `.github/CODEOWNERS` + branch protection means collaborators cannot change auth, deploy workflow or secrets handling without the owner's approval.
 * Same-origin checks on every write, strict CSP (no inline scripts, no third-party scripts - Leaflet is vendored), HSTS, `X-Frame-Options: DENY`, `nosniff`.
 * **Not indexed**: `robots.txt` disallows everything, `X-Robots-Tag: noindex...` on every response, `<meta name="robots">` on pages, and the site is unreachable without a login anyway.
 * Every sign-in, failed sign-in, data save and admin action is written to `audit_log` (Logins -> Activity log).

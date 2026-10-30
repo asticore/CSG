@@ -53,7 +53,9 @@ admin.post('/users', async (c) => {
 
 // Create logins for every volunteer who has an email but no login yet.
 admin.post('/users/bulk', async (c) => {
-  const rows = await c.env.DB.prepare(`SELECT id, name, email FROM staff WHERE user_id IS NULL AND email != '' ORDER BY name LIMIT 300`).all<{ id: string; name: string; email: string }>();
+  const rows = await c.env.DB.prepare(`SELECT id, name, email FROM staff WHERE user_id IS NULL AND email != '' ORDER BY name LIMIT 41`).all<{ id: string; name: string; email: string }>();
+  const more = rows.results.length > 40; // password hashing is CPU heavy: do 40 per request
+  rows.results.length = Math.min(rows.results.length, 40);
   const created: (Result & { name: string })[] = [];
   const skipped: { name: string; email: string; reason: string }[] = [];
   const seen = new Set<string>();
@@ -67,7 +69,7 @@ admin.post('/users/bulk', async (c) => {
   }
   await bumpRev(c.env);
   await audit(c.env, actor(c), 'user.bulk-create', `${created.length} created, ${skipped.length} skipped`, clientIp(c), c.get('user').id);
-  return c.json({ created, skipped });
+  return c.json({ created, skipped, more });
 });
 
 async function target(c: any): Promise<{ id: string; email: string; role: string } | Response> {

@@ -4339,6 +4339,8 @@ async function bulkLogins() {
     const r = await api('POST', '/api/admin/users/bulk', {});
     await loadAll(true); ui.tab = 'users'; ui.users = null; render();
     if (r.created.length) tempModal(`${r.created.length} login(s) created`, r.created);
+    if (r.more) alert('More volunteers still need logins - press the button again to create the next batch.');
+    if (r.more) alert('More volunteers still need logins - press the button again to create the next batch.');
     if (r.skipped.length) alert('Skipped:\n' + r.skipped.map(s => `${s.name} (${s.email}): ${s.reason}`).join('\n'));
   } catch (e) { alert(e.message); }
 }
@@ -4375,7 +4377,9 @@ async function boot() {
 
 
 /* ============================ CSV ============================ */
-function toCSV(rows) { return rows.map(r => r.map(c => { c = String(c ?? ''); return /[",\n\r]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',')).join('\r\n'); }
+// Neutralise spreadsheet formulas ("=...", "@...", "+cmd", "-cmd") in cells that people other than admins can edit (e.g. phone numbers).
+const csvSafe = c => /^[=@\t\r]/.test(c) || (/^[+-]/.test(c) && !/^[+-]?[\d\s().-]+$/.test(c)) ? "'" + c : c;
+function toCSV(rows) { return rows.map(r => r.map(c => { c = csvSafe(String(c ?? '')); return /[",\n\r]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',')).join('\r\n'); }
 function parseCSV(t) {
   const rows = []; let r = [], c = '', q = false;
   t = t.replace(/^﻿/, '');

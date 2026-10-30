@@ -1,0 +1,7 @@
+# With branch protection ("Require review from Code Owners") these paths need the owner's approval,
+# so a collaborator cannot change auth, deploy or secrets handling without sign-off.
+*                      @asticore
+/.github/              @asticore
+/src/                  @asticore
+/migrations/           @asticore
+/wrangler.jsonc        @asticore

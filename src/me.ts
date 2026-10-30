@@ -45,6 +45,7 @@ export function meRoutes(getAuth: (env: AppEnv['Bindings']) => Auth) {
   me.patch('/profile', async (c) => {
     const row = await myStaff(c);
     if (!row) return c.json({ error: 'No volunteer profile is linked to this login.' }, 404);
+    if (await throttled(c.env, `prof:${c.get('user').id}`, 30, 600)) return c.json({ error: 'Too many updates. Wait a few minutes.' }, 429);
     const b: any = await c.req.json().catch(() => null);
     if (!b || typeof b !== 'object') return c.json({ error: 'Invalid body' }, 400);
     const p = JSON.parse(row.data);

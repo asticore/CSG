@@ -37,7 +37,7 @@ function harden(res: Response, path: string): Response {
   const r = new Response(res.body, res);
   const h = r.headers;
   h.set('Content-Security-Policy', CSP);
-  h.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  h.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
   h.set('X-Content-Type-Options', 'nosniff');
   h.set('X-Frame-Options', 'DENY');
   h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -51,11 +51,6 @@ function harden(res: Response, path: string): Response {
   return r;
 }
 
-app.use('*', async (c, next) => {
-  await next();
-  c.res = harden(c.res, new URL(c.req.url).pathname);
-});
-
 /* ------------------------------ CSRF: same-origin only for writes ------------------------------ */
 app.use('/api/*', async (c, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
@@ -64,6 +59,21 @@ app.use('/api/*', async (c, next) => {
     if (!ok) return c.json({ error: 'Cross-origin request blocked' }, 403);
   }
   await next();
+});
+
+// Cap request bodies (content-length) before any parsing: 4 MB for data saves, 20 KB for everything else.
+app.use('/api/*', async (c, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+    const len = Number(c.req.header('content-length') || 0);
+    const max = new URL(c.req.url).pathname === '/api/data' ? 4_100_000 : 20_000;
+    if (len > max) return c.json({ error: 'Payload too large' }, 413);
+  }
+  await next();
+});
+
+app.onError((err, c) => {
+  console.error('unhandled', err);
+  return c.json({ error: 'Server error' }, 500);
 });
 
 app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /\n'));
@@ -101,38 +111,42 @@ app.post('/api/setup', async (c) => {
 const AUTH_ALLOW: Record<string, string[]> = {
   '/api/auth/sign-in/email': ['POST'],
   '/api/auth/sign-out': ['POST'],
-  '/api/auth/get-session': ['GET'],
-  '/api/auth/list-sessions': ['GET'],
-  '/api/auth/revoke-session': ['POST'],
-  '/api/auth/revoke-other-sessions': ['POST'],
 };
 
 app.all('/api/auth/*', async (c) => {
   const path = new URL(c.req.url).pathname;
   if (!AUTH_ALLOW[path]?.includes(c.req.method)) return c.json({ error: 'Not found' }, 404);
   const ip = clientIp(c);
-  let key = '';
-  if (path.endsWith('/sign-in/email')) {
+  let email = '';
+  const isSignIn = path.endsWith('/sign-in/email');
+  const kPair = () => `in:${email}:${ip}`, kEmail = () => `in:${email}`, kIp = () => `ip:${ip}`;
+  if (isSignIn) {
     const b: any = await c.req.raw.clone().json().catch(() => null);
-    const email = str(b?.email, 254).toLowerCase();
-    key = `in:${email}`;
-    // Lock an account for 15 minutes after 8 failed attempts; and an IP after 40.
-    if (await throttled(c.env, key, 8, 900, false) || await throttled(c.env, `ip:${ip}`, 40, 900, false)) {
+    email = str(b?.email, 254).toLowerCase();
+    // Lockout (15 min): 8 failures for this email from this IP, 40 failures for the email from anywhere, 40 from one IP.
+    // The per-IP pair keeps a stranger from locking you out of your own account with a handful of guesses.
+    if ((await throttled(c.env, kPair(), 8, 900, false)) || (await throttled(c.env, kEmail(), 40, 900, false)) || (await throttled(c.env, kIp(), 40, 900, false))) {
       return c.json({ message: 'Too many failed attempts. Try again in 15 minutes.' }, 429);
     }
   }
   const res = await getAuth(c.env).handler(c.req.raw);
-  if (key) {
-    if (res.status === 200) {
-      await clearThrottle(c.env, key);
-      await audit(c.env, key.slice(3), 'login.ok', '', ip);
-    } else if (res.status === 401) {
-      await c.env.DB.batch([
-        c.env.DB.prepare('INSERT INTO login_attempt (email, ok, ts) VALUES (?, 0, ?)').bind(key, Date.now()),
-        c.env.DB.prepare('INSERT INTO login_attempt (email, ok, ts) VALUES (?, 0, ?)').bind(`ip:${ip}`, Date.now()),
-      ]);
-      await audit(c.env, key.slice(3), 'login.fail', String(res.status), ip);
+  if (!isSignIn) return res;
+  const who = isEmail(email) ? email : '(invalid email)'; // never log what was typed in the email box if it is not an email
+  if (res.status === 200) {
+    await clearThrottle(c.env, kPair());
+    await audit(c.env, who, 'login.ok', '', ip);
+    // The session lives in the HttpOnly cookie; do not also hand the raw token to page JavaScript.
+    const j: any = await res.clone().json().catch(() => null);
+    if (j && typeof j === 'object') {
+      delete j.token;
+      const h = new Headers(res.headers);
+      h.delete('content-length');
+      return new Response(JSON.stringify(j), { status: 200, headers: h });
     }
+  } else if (res.status === 401) {
+    const now = Date.now();
+    await c.env.DB.batch([kPair(), kEmail(), kIp()].map((k) => c.env.DB.prepare('INSERT INTO login_attempt (email, ok, ts) VALUES (?, 0, ?)').bind(k, now)));
+    await audit(c.env, who, 'login.fail', String(res.status), ip);
   }
   return res;
 });
@@ -204,7 +218,10 @@ app.get('*', async (c) => {
 app.all('*', (c) => c.text('Not found', 404));
 
 export default {
-  fetch: app.fetch,
+  // Hardening runs outside Hono so it also overrides headers on static-asset responses (Hono would merge the old ones back).
+  async fetch(req: Request, env: Env, ctx: ExecutionContext) {
+    return harden(await app.fetch(req, env, ctx), new URL(req.url).pathname);
+  },
   async scheduled(_evt: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
       (async () => {

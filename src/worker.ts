@@ -5,6 +5,7 @@ import { admin } from './admin';
 import { data } from './data';
 import { meRoutes, passwordRoute } from './me';
 import { runBackup } from './backup';
+import { isOwner, pagesFor } from './pages';
 import { audit, clearThrottle, clientIp, isEmail, nowIso, str, throttled } from './util';
 import { checkPasswordStrength, hashPassword, safeEqual } from './password';
 
@@ -160,7 +161,8 @@ async function sessionUser(c: any): Promise<AuthUser | null> {
 app.get('/api/session', async (c) => {
   const u = await sessionUser(c);
   if (!u) return c.json({ error: 'Not signed in' }, 401);
-  return c.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: !!u.mustChangePassword } });
+  const pages = u.mustChangePassword ? [] : [...(await pagesFor(c.env, u))];
+  return c.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: !!u.mustChangePassword }, pages, owner: isOwner(c.env, u) });
 });
 
 const needUser = async (c: any, next: any) => {
@@ -175,7 +177,18 @@ const needReady = async (c: any, next: any) => {
   await next();
 };
 const needAdmin = async (c: any, next: any) => {
-  if (c.get('user').role !== 'admin') return c.json({ error: 'Forbidden' }, 403);
+  const u = c.get('user');
+  if (u.role !== 'admin') return c.json({ error: 'Forbidden' }, 403);
+  c.set('pages', await pagesFor(c.env, u)); // read fresh on every request: a permission change applies immediately
+  c.set('owner', isOwner(c.env, u));
+  await next();
+};
+const needPage = (key: string) => async (c: any, next: any) => {
+  if (!c.get('pages').has(key)) return c.json({ error: 'You do not have access to this page.' }, 403);
+  await next();
+};
+const needOwner = async (c: any, next: any) => {
+  if (!c.get('owner')) return c.json({ error: 'Only the portal owner can do this.' }, 403);
   await next();
 };
 
@@ -188,6 +201,11 @@ app.use('/api/me', needUser);
 app.use('/api/data/*', needUser, needReady, needAdmin);
 app.use('/api/data', needUser, needReady, needAdmin);
 app.use('/api/admin/*', needUser, needReady, needAdmin);
+app.use('/api/admin/users', needPage('users'));
+app.use('/api/admin/users/*', needPage('users'));
+app.use('/api/admin/audit', needPage('users'));
+for (const p of ['/api/admin/backup', '/api/admin/backups', '/api/admin/backups/*', '/api/admin/pages']) app.use(p, needOwner); // backups hold everything
+app.get('/api/labs/ping', needUser, needReady, needAdmin, needPage('labs'), (c) => c.json({ ok: true })); // example guarded route for a future feature
 app.route('/api/me', me);
 app.route('/api/data', data);
 app.route('/api/admin', admin);
@@ -196,6 +214,8 @@ app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 /* ------------------------------ pages and static files ------------------------------ */
 const PUBLIC_FILES = new Set(['/login.js', '/auth.css', '/favicon.svg']);
 const ADMIN_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
+// Scripts that belong to one page: served only to people allowed that page.
+const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs' };
 const serve = (c: any, file: string) => c.env.ASSETS.fetch(new Request(new URL(file, c.req.url)));
 
 app.get('*', async (c) => {
@@ -212,6 +232,7 @@ app.get('*', async (c) => {
   if (path === '/me') return serve(c, '/me.html');
   if (['/me.js', '/me.css', '/app.css'].includes(path)) return serve(c, path);
   if (u.role === 'admin' && ADMIN_FILES(path)) return serve(c, path);
+  if (u.role === 'admin' && PAGE_ASSETS[path] && (await pagesFor(c.env, u)).has(PAGE_ASSETS[path])) return serve(c, path);
   return c.text('Not found', 404);
 });
 

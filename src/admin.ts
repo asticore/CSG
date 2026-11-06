@@ -3,6 +3,7 @@ import type { AppEnv } from './types';
 import { actor, audit, bumpRev, clientIp, isEmail, nowIso, str } from './util';
 import { hashPassword, tempPassword } from './password';
 import { runBackup } from './backup';
+import { PAGES, PAGE_KEYS, isOwner, isOwnerEmail } from './pages';
 
 export const admin = new Hono<AppEnv>();
 
@@ -29,7 +30,7 @@ admin.get('/users', async (c) => {
             (SELECT MAX("createdAt") FROM session WHERE "userId" = u.id) AS lastSignIn
        FROM "user" u LEFT JOIN staff s ON s.user_id = u.id ORDER BY u.role, u.name`,
   ).all();
-  return c.json({ users: rows.results });
+  return c.json({ users: rows.results.map((u: any) => ({ ...u, owner: isOwnerEmail(c.env, u.email) })) });
 });
 
 admin.post('/users', async (c) => {
@@ -76,6 +77,8 @@ async function target(c: any): Promise<{ id: string; email: string; role: string
   const id = c.req.param('id');
   const u = await c.env.DB.prepare('SELECT id, email, role FROM "user" WHERE id = ?').bind(id).first();
   if (!u) return c.json({ error: 'Login not found.' }, 404);
+  // Only the owner may reset, disable, demote or delete the owner's own login.
+  if (isOwnerEmail(c.env, u.email) && !isOwner(c.env, c.get('user'))) return c.json({ error: 'Only the portal owner can change the owner login.' }, 403);
   return u;
 }
 const isSelf = (c: any, id: string) => c.get('user').id === id;
@@ -124,6 +127,36 @@ admin.delete('/users/:id', async (c) => {
   await c.env.DB.prepare('DELETE FROM "user" WHERE id = ?').bind(u.id).run(); // sessions + accounts cascade, staff.user_id -> NULL
   await bumpRev(c.env);
   await audit(c.env, actor(c), 'user.delete', u.email, clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
+});
+
+admin.get('/pages', async (c) => {
+  const rows = (await c.env.DB.prepare('SELECT page, subject FROM page_access').all<{ page: string; subject: string }>()).results;
+  const admins = (await c.env.DB.prepare(`SELECT id, name, email FROM "user" WHERE role = 'admin' AND banned = 0 ORDER BY name`).all<{ id: string; name: string; email: string }>()).results
+    .map((a) => ({ ...a, owner: isOwnerEmail(c.env, a.email) }));
+  const access = Object.fromEntries(PAGES.map((p) => {
+    const subs = rows.filter((r) => r.page === p.key).map((r) => r.subject);
+    return [p.key, subs.includes('role:admin') ? { mode: 'admins', users: [] } : subs.length ? { mode: 'selected', users: subs.filter((s) => s.startsWith('user:')).map((s) => s.slice(5)) } : { mode: 'owner', users: [] }];
+  }));
+  return c.json({ pages: PAGES, access, admins });
+});
+
+// Body: { page, mode: 'owner' | 'admins' | 'selected', users?: string[] }
+admin.put('/pages', async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  const page = str(b?.page, 40), mode = b?.mode;
+  if (!PAGE_KEYS.has(page) || !['owner', 'admins', 'selected'].includes(mode)) return c.json({ error: 'Bad request' }, 400);
+  const ids: string[] = mode === 'selected' && Array.isArray(b.users) ? [...new Set<string>(b.users.map((x: unknown) => str(x, 64)).filter(Boolean))].slice(0, 100) : [];
+  if (ids.length) {
+    const ok = await c.env.DB.prepare(`SELECT id FROM "user" WHERE role = 'admin' AND id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all<{ id: string }>();
+    if (ok.results.length !== ids.length) return c.json({ error: 'Pick administrators only.' }, 400);
+  }
+  const subjects = mode === 'admins' ? ['role:admin'] : mode === 'selected' ? ids.map((i) => `user:${i}`) : [];
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM page_access WHERE page = ?').bind(page),
+    ...subjects.map((sj) => c.env.DB.prepare('INSERT INTO page_access (page, subject) VALUES (?, ?)').bind(page, sj)),
+  ]);
+  await audit(c.env, actor(c), 'pages.update', `${page} -> ${mode}${ids.length ? ' (' + ids.length + ')' : ''}`, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
 });
 

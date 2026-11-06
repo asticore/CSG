@@ -11,8 +11,14 @@ const MAX_PER_TABLE = 20_000;
 const TABLES = ['facilities', 'staff', 'shifts'] as const;
 type Rec = Record<string, any> & { id: string };
 
+// Fields a person without the "Volunteers" page may still see (names and what the roster/hours need; no contact details, notes or tags).
+const STAFF_PUBLIC = ['id', 'name', 'type', 'active', 'skills', 'expiry', 'wk', 'history', 'joined', 'suburb', 'postcode', 'lat', 'lng', 'capOverride', 'rate', 'userId'];
+const SHIFT_PAGES = ['roster', 'oneoff', 'hours', 'reviews'];
+
 data.get('/', async (c) => {
   const db = c.env.DB;
+  const P = c.get('pages');
+  const canStaff = P.has('staff');
   const [set, fac, staff, shifts, rev] = await Promise.all([
     db.prepare("SELECT value FROM settings WHERE key = 'main'").first<{ value: string }>(),
     db.prepare('SELECT data FROM facilities ORDER BY name').all<{ data: string }>(),
@@ -24,8 +30,11 @@ data.get('/', async (c) => {
     rev,
     settings: set ? JSON.parse(set.value) : null,
     facilities: fac.results.map((r) => JSON.parse(r.data)),
-    staff: staff.results.map((r) => ({ ...JSON.parse(r.data), userId: r.user_id || '' })),
-    shifts: shifts.results.map((r) => JSON.parse(r.data)),
+    staff: staff.results.map((r) => {
+      const rec = { ...JSON.parse(r.data), userId: r.user_id || '' };
+      return canStaff ? rec : Object.fromEntries(STAFF_PUBLIC.filter((k) => k in rec).map((k) => [k, rec[k]]));
+    }),
+    shifts: SHIFT_PAGES.some((k) => P.has(k)) ? shifts.results.map((r) => JSON.parse(r.data)) : [],
   });
 });
 
@@ -60,7 +69,12 @@ data.put('/', async (c) => {
   const db = c.env.DB;
   const st: D1PreparedStatement[] = [];
   const counts: Record<string, string> = {};
+  // Writes to a data area need the matching page; anything else is ignored (never applied) and reported back.
+  const P = c.get('pages');
+  const may: Record<string, boolean> = { settings: P.has('settings'), facilities: P.has('fac'), staff: P.has('staff'), shifts: P.has('roster') || P.has('oneoff') };
+  const ignored: string[] = [];
   try {
+    if (body.settings !== undefined && !may.settings) { ignored.push('settings'); delete body.settings; }
     if (body.settings !== undefined) {
       if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) throw new Error('Bad settings');
       const j = JSON.stringify(body.settings);
@@ -70,6 +84,7 @@ data.put('/', async (c) => {
     }
     for (const t of TABLES) {
       const patch = body[t] || {};
+      if (!may[t]) { if (patch.upsert?.length || patch.del?.length) ignored.push(t); continue; }
       const up = cleanList(patch.upsert, t);
       const del = cleanIds(patch.del, t);
       counts[t] = `+${up.length}/-${del.length}`;
@@ -95,9 +110,9 @@ data.put('/', async (c) => {
   } catch (e) {
     return c.json({ error: (e as Error).message }, 400);
   }
-  if (!st.length) return c.json({ rev: await getRev(c.env) });
+  if (!st.length) return c.json({ rev: await getRev(c.env), ignored, noop: true });
   st.push(db.prepare("UPDATE app_meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'rev'"));
   for (let i = 0; i < st.length; i += 100) await db.batch(st.slice(i, i + 100));
   await audit(c.env, actor(c), 'data.save', Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(', '), clientIp(c), c.get('user').id);
-  return c.json({ rev: await getRev(c.env) });
+  return c.json({ rev: await getRev(c.env), ignored });
 });

@@ -4137,7 +4137,8 @@ async function writeFile() {
       dirty = false;
       const b = buildChanges(); if (!b) continue;
       const r = await api('PUT', '/api/data', b.ch);
-      if (r.rev !== rev + 1) needReload = true;   // somebody else saved in between
+      if (!r.noop && r.rev !== rev + 1) needReload = true;   // somebody else saved in between
+      if (r.ignored && r.ignored.length) toast('Not saved - you do not have permission for: ' + r.ignored.join(', '));
       rev = r.rev; snap = b.next;
     }
     saveState = 'ok'; lastErr = '';
@@ -4164,7 +4165,7 @@ function paintStatus() {
   b.textContent = saveLabel();
 }
 const connectBanner = () => saveState === 'err' ? `<div class="note" style="background:#fdeaea;border-color:#f1b0b0"><b>Changes are not being saved.</b> ${esc(lastErr)} The portal keeps retrying - do not close this page. <button class="b sm p" data-act="retry">Retry now</button></div>` : '';
-function resetUI() { ui.oo = { q: '', view: 'upcoming', year: '' }; ui.sites = []; ui.q = ''; ui.mapFac = ''; ui.rv.f = { person: '', status: '', type: '', fac: '', q: '', nsOnly: false }; ui.rv.hide = false; ui.rv.ns = false; ui.users = null; ui.audit = null; }
+function resetUI() { ui.perms = undefined; ui.oo = { q: '', view: 'upcoming', year: '' }; ui.sites = []; ui.q = ''; ui.mapFac = ''; ui.rv.f = { person: '', status: '', type: '', fac: '', q: '', nsOnly: false }; ui.rv.hide = false; ui.rv.ns = false; ui.users = null; ui.audit = null; }
 async function loadAll(quiet) {
   const j = await api('GET', '/api/data');
   db = normalize({ settings: j.settings, staff: j.staff, facilities: j.facilities, shifts: j.shifts });
@@ -4282,10 +4283,10 @@ function viewUsers() {
       <td>${u.staffId ? `<button class="b sm" data-act="editStaff" data-id="${esc(u.staffId)}">${esc(u.staffName)}</button>` : '<span class="mut">-</span>'}</td>
       <td>${u.banned ? '<span class="tag r">Disabled</span>' : u.mustChange ? '<span class="tag w">Must set password</span>' : '<span class="tag g">Active</span>'}</td>
       <td class="small">${u.lastSignIn ? esc(new Date(u.lastSignIn).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })) : '<span class="mut">never</span>'}</td>
-      <td style="white-space:nowrap"><button class="b sm" data-act="ureset" data-id="${esc(u.id)}">Reset password</button>
+      <td style="white-space:nowrap">${u.owner && !me.owner ? '<span class="mut small">Owner</span>' : `<button class="b sm" data-act="ureset" data-id="${esc(u.id)}">Reset password</button>
         ${self ? '' : `<button class="b sm" data-act="uban" data-id="${esc(u.id)}" data-v="${u.banned ? 0 : 1}">${u.banned ? 'Enable' : 'Disable'}</button>
         <button class="b sm" data-act="urole" data-id="${esc(u.id)}" data-v="${u.role === 'admin' ? 'user' : 'admin'}">${u.role === 'admin' ? 'Make volunteer' : 'Make admin'}</button>
-        <button class="b sm d" data-act="udel" data-id="${esc(u.id)}">Delete</button>`}</td></tr>`;
+        <button class="b sm d" data-act="udel" data-id="${esc(u.id)}">Delete</button>`}`}</td></tr>`;
   }).join('');
   const audit = ui.showAudit ? `<h3>Activity log (latest 150)</h3><div class="card" style="overflow:auto"><table><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th><th>Detail</th><th>IP</th></tr></thead><tbody>${(ui.audit || []).map(a => `<tr><td class="small">${esc(a.ts)}</td><td class="small">${esc(a.actor || '')}</td><td class="small">${esc(a.action)}</td><td class="small">${esc(a.detail || '')}</td><td class="small">${esc(a.ip || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Loading...</td></tr>'}</tbody></table></div>` : '';
   return `<h2>Logins <span class="mut small">(${ui.users.length})</span></h2>
@@ -4365,7 +4366,7 @@ async function boot() {
   $('#view').innerHTML = '<p class="mut" style="padding:24px">Loading...</p>';
   try {
     const s = await api('GET', '/api/session');
-    me = s.user;
+    me = { ...s.user, pages: s.pages || [], owner: !!s.owner };
     if (me.role !== 'admin') return location.replace('/');
     $('#whoami').textContent = me.name;
     if (me.mustChangePassword) { await pwModal(true); }
@@ -5439,6 +5440,29 @@ function reviewCSV() {
 }
 
 /* ============================ SETTINGS ============================ */
+function viewLabs() {
+  return '<h2>Private</h2><div class="card" style="padding:14px"><p>This page is only visible to the people you choose in <b>Settings &rarr; Page permissions</b>. Nothing is here yet.</p></div>';
+}
+async function loadPerms() { try { ui.perms = await api('GET', '/api/admin/pages'); } catch (e) { ui.perms = { pages: [], access: {}, admins: [] }; } if (ui.tab === 'settings') render(); }
+async function savePerm(page) {
+  const a = ui.perms.access[page];
+  try { await api('PUT', '/api/admin/pages', { page, mode: a.mode, users: a.users }); toast('Permissions saved'); }
+  catch (e) { alert(e.message); ui.perms = undefined; render(); }
+}
+function permCard() {
+  if (!me.owner) return '';
+  if (ui.perms === undefined) { ui.perms = null; loadPerms(); }
+  if (!ui.perms) return '<h3>Page permissions</h3><p class="mut">Loading...</p>';
+  const P = ui.perms, others = P.admins.filter(x => !x.owner);
+  const rows = P.pages.map(p => {
+    const a = P.access[p.key] || { mode: 'owner', users: [] };
+    return `<tr><td><b>${esc(p.label)}</b></td><td><select data-chg="pgmode" data-page="${esc(p.key)}">
+      <option value="owner" ${a.mode === 'owner' ? 'selected' : ''}>Only me (owner)</option><option value="admins" ${a.mode === 'admins' ? 'selected' : ''}>All administrators</option><option value="selected" ${a.mode === 'selected' ? 'selected' : ''}>Selected administrators</option></select>
+      ${a.mode === 'selected' ? `<div class="checks" style="margin-top:6px">${others.map(x => `<label><input type="checkbox" data-chg="pguser" data-page="${esc(p.key)}" data-uid="${esc(x.id)}" ${a.users.includes(x.id) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('') || '<span class="mut small">No other administrators yet.</span>'}</div>` : ''}</td></tr>`;
+  }).join('');
+  return `<h3>Page permissions</h3><div class="card" style="padding:14px;overflow-x:auto"><p class="small mut" style="margin-top:0">Choose who can open each page. You (the owner) always see everything. Changes apply immediately, and the server enforces them: people without a page cannot load its data or use its features, and without <b>Volunteers</b> they only see names and rosters, not contact details or notes. Volunteers only ever see their own profile.</p>
+    <table><thead><tr><th>Page</th><th>Who can open it</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
 function viewSettings() {
   const st = db.settings, rec = recurringTypes(), one = st.shiftTypes.filter(isOneOff).sort((a, b) => a.date.localeCompare(b.date));
   const typeRow = t => `<tr><td><input data-chg="sht" data-id="${t.id}" data-k="name" value="${esc(t.name)}"></td>
@@ -5464,6 +5488,7 @@ function viewSettings() {
   <p class="small mut" style="margin-top:-6px">Each repeating shift appears every week, only at the facilities shown under "Runs at".</p>
   <div class="bar"><button class="b" data-act="addSht">+ Add repeating shift</button></div>
   <div class="note">Extra Shifts (single dates and temporary events) now have their own <b>Extra Shifts</b> tab: ${one.length} saved. <button class="b sm" data-act="tab" data-tab="oneoff">Open</button></div>
+  ${permCard()}
   <h3>Your data</h3>
   <div class="card" style="padding:14px"><p>Everything is saved automatically to the secure CSG database. Status: <b>${esc(saveLabel())}</b>.</p>
   <div class="bar"><button class="b p" data-act="connect">Account &amp; backups</button><button class="b" data-act="backup">Download backup</button>
@@ -5480,14 +5505,17 @@ const TAB_ICONS = {
   hours: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   reviews: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   users: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3M12 14v3"/>',
+  labs: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/>',
   settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
-const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['settings', 'Settings']];
+const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['settings', 'Settings']];
+const allowedTab = k => !!me && (me.pages || []).includes(k);
 function render() {
   syncActive();
   destroyMap();
-  $('#nav').innerHTML = TABS.map(([k, n]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"><svg viewBox="0 0 24 24">${TAB_ICONS[k] || ''}</svg>${n}</button>`).join('');
-  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, settings: viewSettings }[ui.tab];
+  if (me && !allowedTab(ui.tab)) ui.tab = (TABS.find(([k]) => allowedTab(k)) || [ui.tab])[0];
+  $('#nav').innerHTML = TABS.filter(([k]) => allowedTab(k)).map(([k, n]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"><svg viewBox="0 0 24 24">${TAB_ICONS[k] || ''}</svg>${n}</button>`).join('');
+  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings }[ui.tab];
   $('#view').innerHTML = connectBanner() + v();
   const mn = document.querySelector('main'); if (mn) mn.classList.toggle('wide', ui.tab === 'roster');
   refreshSubList(); paintStatus();
@@ -5499,7 +5527,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const d = b.dataset;
   switch (d.act) {
-    case 'tab': ui.tab = d.tab; render(); break;
+    case 'tab': if (allowedTab(d.tab)) { ui.tab = d.tab; render(); } break;
     case 'wk': ui.week = d.n === '0' ? mondayOf(new Date()) : addDays(ui.week, 7 * +d.n); render(); break;
     case 'add': openPicker(d.fac, d.st); break;
     case 'cell': openCell(d.fac, d.st); break;
@@ -5543,6 +5571,8 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target.closest('[data-chg]'); if (!t) return;
   const d = t.dataset;
+  if (d.chg === 'pgmode' && ui.perms) { const a = ui.perms.access[d.page]; a.mode = t.value; if (a.mode !== 'selected') a.users = []; savePerm(d.page); render(); return; }
+  if (d.chg === 'pguser' && ui.perms) { const a = ui.perms.access[d.page]; a.users = a.users.filter(x => x !== d.uid); if (t.checked) a.users.push(d.uid); savePerm(d.page); return; }
   if (d.chg === 'rvns') { ui.rv.ns = t.checked; render(); return; }
   if (d.chg === 'rvnsonly') { ui.rv.f.nsOnly = t.checked; render(); return; }
   if (d.chg === 'rvplan') { ui.rv.planned = t.checked; render(); return; }

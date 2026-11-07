@@ -46,7 +46,7 @@ export function createAuth(env: Env) {
       ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] },
       defaultCookieAttributes: { httpOnly: true, secure, sameSite: 'lax', path: '/' },
     },
-    plugins: [admin({ defaultRole: 'user', adminRoles: ['admin'], bannedUserMessage: 'This login has been disabled. Contact an administrator.' })],
+    plugins: [admin({ defaultRole: 'user', adminRoles: ['admin'], allowImpersonatingAdmins: true, impersonationSessionDuration: 60 * 60, bannedUserMessage: 'This login has been disabled. Contact an administrator.' })],
   });
 }
 

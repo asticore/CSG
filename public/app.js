@@ -4164,7 +4164,7 @@ function paintStatus() {
   b.className = saveState === 'ok' ? 'ok' : saveState === 'err' ? 'err' : 'bad';
   b.textContent = saveLabel();
 }
-const connectBanner = () => saveState === 'err' ? `<div class="note" style="background:#fdeaea;border-color:#f1b0b0"><b>Changes are not being saved.</b> ${esc(lastErr)} The portal keeps retrying - do not close this page. <button class="b sm p" data-act="retry">Retry now</button></div>` : '';
+const connectBanner = () => saveState === 'err' ? `<div class="note err"><b>Changes are not being saved.</b> ${esc(lastErr)} The portal keeps retrying - do not close this page. <button class="b sm p" data-act="retry">Retry now</button></div>` : '';
 function resetUI() { ui.perms = undefined; ui.oo = { q: '', view: 'upcoming', year: '' }; ui.sites = []; ui.q = ''; ui.mapFac = ''; ui.rv.f = { person: '', status: '', type: '', fac: '', q: '', nsOnly: false }; ui.rv.hide = false; ui.rv.ns = false; ui.users = null; ui.audit = null; ui.meData = undefined; ui.trn = undefined; ui.ta = undefined; ui.trnSel = {}; ui.trnRes = {}; }
 async function loadAll(quiet) {
   const j = await api('GET', '/api/data');
@@ -4222,6 +4222,7 @@ async function showData() {
   const m = modal(`<h2>Account &amp; backups</h2>
     <p><b>${esc(me.name)}</b> <span class="mut">${esc(me.email)}</span> <span class="tag">${me.role === 'admin' ? 'Administrator' : 'Volunteer'}</span></p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${me.impersonating ? '' : '<button class="b" id="a_pw">Change password</button>'}<button class="b d" id="a_out">${me.impersonating ? 'Sign out completely' : 'Sign out'}</button></div>
+    <p class="thlbl" style="margin:16px 0 6px">Appearance</p>${themeSeg()}
     ${canData() ? `<p class="small mut" style="margin-top:14px">Data is saved to the secure CSG database automatically. A full backup is also taken every night and the last 30 are kept.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="b" id="c_dl">Download backup file</button>
@@ -4378,7 +4379,7 @@ async function boot() {
     if (canData()) await loadAll();
     else { saveState = 'ok'; $('#status').hidden = true; render(); }
   } catch (e) {
-    if (e.status !== 401) $('#view').innerHTML = `<div class="note" style="background:#fdeaea;border-color:#f1b0b0"><b>Could not load the portal.</b> ${esc(e.message)} <button class="b sm p" data-act="reload">Try again</button></div>`;
+    if (e.status !== 401) $('#view').innerHTML = `<div class="note err"><b>Could not load the portal.</b> ${esc(e.message)} <button class="b sm p" data-act="reload">Try again</button></div>`;
   }
 }
 
@@ -4916,7 +4917,7 @@ function addOneOff(id, dup) {
     <label>End<input id="o_e" type="time" value="${esc(o ? o.end : '13:00')}"></label>
     <div class="full fld">At which of your permanent facilities? (leave all unticked if it is only at a temporary location)<div class="checks">${db.facilities.map(f => `<label><input type="checkbox" data-of="${f.id}" ${ofids.includes(f.id) ? 'checked' : ''}>${esc(f.name)}</label>`).join('') || '<span class="mut">No facilities yet</span>'}</div></div>
     <div class="full fld"><label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:14px"><input type="checkbox" id="o_temp" ${o && o.temp ? 'checked' : ''}> This shift is at a <b>temporary location</b> (e.g. an event)</label></div>
-    <div class="full" id="o_tbox" ${o && o.temp ? '' : 'hidden'}><div class="grid2" style="background:#fff8e1;border:1px solid #f1deaa;border-radius:8px;padding:10px">
+    <div class="full" id="o_tbox" ${o && o.temp ? '' : 'hidden'}><div class="grid2 tbox">
       <label class="full">Event / location name<input id="tl_name" value="${esc(t0.name)}" placeholder="e.g. Community Fair"></label>
       <label class="full">Street address<input id="tl_addr" value="${esc(t0.address)}"></label>
       ${suburbFieldsHtml({ suburb: t0.suburb, postcode: t0.postcode }, true)}
@@ -5373,7 +5374,7 @@ function viewReviews() {
     ${(F.person || F.status || F.type || F.fac || F.q || F.nsOnly) ? '<button class="b sm" data-act="rvclear">Clear filters</button>' : ''}</div>`;
   const histRows = p => hist(p).map(h => `<div class="small"><span class="tag ${h.type === 'Inactive' ? 'r' : 'g'}">${h.type}</span> ${fmtDMY(h.date)}</div>`).join('') || (p.active === false ? '<span class="mut small">Inactive - date not recorded</span>' : '<span class="mut small">No entries</span>');
   const trendCard = `<div class="card"><table class="bars"><thead><tr><th>${rv.mode === 'month' ? 'Last 12 months' : rv.mode === 'quarter' ? 'Last 8 quarters' : 'Last 5 years'}</th><th>Hours</th><th>Shifts</th>${person ? '' : '<th>People</th>'}<th style="width:28%"></th></tr></thead><tbody>
-      ${trend.map(t => `<tr ${t.a === rv.a ? 'style="background:#eef2f9"' : ''}><td>${esc(t.r.short)}</td><td>${fmtH(t.st.hours)}</td><td>${t.st.shifts}</td>${person ? '' : `<td>${t.st.people}</td>`}<td><div class="bar-fill" style="width:${Math.round(t.st.hours / max * 100)}%"></div></td></tr>`).join('')}</tbody></table></div>`;
+      ${trend.map(t => `<tr ${t.a === rv.a ? 'class="hl-row"' : ''}><td>${esc(t.r.short)}</td><td>${fmtH(t.st.hours)}</td><td>${t.st.shifts}</td>${person ? '' : `<td>${t.st.people}</td>`}<td><div class="bar-fill" style="width:${Math.round(t.st.hours / max * 100)}%"></div></td></tr>`).join('')}</tbody></table></div>`;
   let body;
   if (person) {
     const nsList = db.shifts.filter(x => x.staffId === person.id && x.status === 'No-show' && x.date >= R.from && x.date <= R.to && (!F.fac || x.facilityId === F.fac) && shtById(x.shiftId));
@@ -5396,14 +5397,14 @@ function viewReviews() {
       ${trendCard}</div>
       <h3 style="margin:14px 0 6px">Shifts in ${esc(R.label)}</h3>
       <div class="card"><table><thead><tr><th>Date</th><th>Shift</th><th>Facility</th><th>Status</th><th>Hours</th>${isCasual(person) ? '<th>Cost</th>' : ''}</tr></thead><tbody>
-      ${list.map(sh => { const st = shtById(sh.shiftId), f = facById(sh.facilityId), h = durH(st); const ns = sh.status === 'No-show'; return `<tr ${ns ? 'style="background:#fdeaea;color:#8a1111"' : ''}><td>${esc(fmtDate(sh.date))}</td><td>${esc(st.name)} <span class="small mut">${fmtTime(st.start)}-${fmtTime(st.end)}</span></td><td>${f ? esc(f.name) : '-'}${f && f.temp ? ' <span class="tag w">Temporary</span>' : ''}</td><td>${ns ? '<span class="tag r">No-show</span>' : esc(sh.status)}</td><td>${ns ? '0' : fmtH(h)}</td>${isCasual(person) ? `<td>${ns ? '-' : money(h * rate)}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="6" class="mut">No ${rv.planned ? 'planned or completed' : 'completed'} shifts in this period.</td></tr>`}
+      ${list.map(sh => { const st = shtById(sh.shiftId), f = facById(sh.facilityId), h = durH(st); const ns = sh.status === 'No-show'; return `<tr ${ns ? 'class="ns-row"' : ''}><td>${esc(fmtDate(sh.date))}</td><td>${esc(st.name)} <span class="small mut">${fmtTime(st.start)}-${fmtTime(st.end)}</span></td><td>${f ? esc(f.name) : '-'}${f && f.temp ? ' <span class="tag w">Temporary</span>' : ''}</td><td>${ns ? '<span class="tag r">No-show</span>' : esc(sh.status)}</td><td>${ns ? '0' : fmtH(h)}</td>${isCasual(person) ? `<td>${ns ? '-' : money(h * rate)}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="6" class="mut">No ${rv.planned ? 'planned or completed' : 'completed'} shifts in this period.</td></tr>`}
       </tbody><tfoot><tr><td colspan="4"><b>Total</b></td><td><b>${fmtH(S.hours)}</b></td>${isCasual(person) ? `<td><b>${money(S.cost)}</b></td>` : ''}</tr></tfoot></table></div>`;
   } else {
     body = `<div class="card"><table><thead><tr><th>Volunteer</th><th>Status now</th><th>Joined</th><th>Time with us</th><th>Inactive date(s)</th><th>Reactivated date(s)</th><th>Suburb</th><th>Licences (expiry)</th><th>Shifts</th><th>No-shows</th><th>Hours</th>${hasCasual ? '<th>Cost</th>' : ''}<th></th></tr></thead><tbody>
       ${people.map(r => { const p = r.s; return `<tr><td><b>${esc(p.name)}</b>${isCasual(p) ? ' <span class="tag">Casual</span>' : ''}</td><td><span class="tag ${p.active ? 'g' : ''}">${esc(statusText(p))}</span></td><td>${p.joined ? esc(fmtDMY(p.joined)) : '-'}</td><td>${esc(tenureText(p))}</td>
         <td class="small">${histDates(p, 'Inactive').map(esc).join('<br>') || '-'}</td><td class="small">${histDates(p, 'Reactivated').map(esc).join('<br>') || '-'}</td>
         <td>${esc(p.suburb)}${p.postcode ? ' ' + esc(p.postcode) : ''}</td><td class="small">${(p.skills || []).map(k => { const l = licState(p, k); return `<span class="tag ${l.state === 'expired' ? 'r' : l.state === 'soon' ? 'w' : ''}">${esc(k)}${l.exp ? ' ' + fmtDMY(l.exp) : ''}</span>`; }).join('') || '-'}</td>
-        <td>${r.shifts}</td><td>${r.ns ? `<button class="b sm" data-act="rvns" data-id="${p.id}" title="Show this volunteer's no-show shifts" style="color:#8a1111;border-color:#f1b0b0;background:#fdeaea">${r.ns}</button>` : '-'}</td><td>${fmtH(r.hours)}</td>${hasCasual ? `<td>${isCasual(p) ? money(r.cost) : '-'}</td>` : ''}<td><button class="b sm" data-act="rvperson" data-id="${p.id}">View</button></td></tr>`; }).join('') || `<tr><td colspan="13" class="mut">No volunteers match these filters${S.shifts ? '' : ' / no shifts in this period'}.</td></tr>`}
+        <td>${r.shifts}</td><td>${r.ns ? `<button class="b sm nsbtn" data-act="rvns" data-id="${p.id}" title="Show this volunteer's no-show shifts">${r.ns}</button>` : '-'}</td><td>${fmtH(r.hours)}</td>${hasCasual ? `<td>${isCasual(p) ? money(r.cost) : '-'}</td>` : ''}<td><button class="b sm" data-act="rvperson" data-id="${p.id}">View</button></td></tr>`; }).join('') || `<tr><td colspan="13" class="mut">No volunteers match these filters${S.shifts ? '' : ' / no shifts in this period'}.</td></tr>`}
       </tbody><tfoot><tr><td colspan="8"><b>Total (${people.length} people)</b></td><td><b>${S.shifts}</b></td><td><b>${S.ns}</b></td><td><b>${fmtH(S.hours)}</b></td>${hasCasual ? `<td><b>${money(S.cost)}</b></td>` : ''}<td></td></tr></tfoot></table></div>
       <div style="margin-top:14px">${trendCard}</div>`;
   }
@@ -5498,6 +5499,7 @@ function viewSettings() {
   <div class="bar"><button class="b" data-act="addSht">+ Add repeating shift</button></div>
   <div class="note">Extra Shifts (single dates and temporary events) now have their own <b>Extra Shifts</b> tab: ${one.length} saved. <button class="b sm" data-act="tab" data-tab="oneoff">Open</button></div>
   ${permCard()}
+  ${brandCard()}
   <h3>Your data</h3>
   <div class="card" style="padding:14px"><p>Everything is saved automatically to the secure CSG database. Status: <b>${esc(saveLabel())}</b>.</p>
   <div class="bar"><button class="b p" data-act="connect">Account &amp; backups</button><button class="b" data-act="backup">Download backup</button>
@@ -5509,7 +5511,7 @@ const DATA_PAGES = ['roster', 'oneoff', 'staff', 'fac', 'map', 'hours', 'reviews
 const canData = () => !!me && DATA_PAGES.some(k => me.pages.includes(k));
 const dmy = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
 const loadingHtml = t => `<h2>${esc(t)}</h2><p class="mut">Loading...</p>`;
-const errHtml = e => `<div class="note" style="background:#fdeaea;border-color:#f1b0b0"><b>Could not load.</b> ${esc(e)} <button class="b sm p" data-act="reload">Try again</button></div>`;
+const errHtml = e => `<div class="note err"><b>Could not load.</b> ${esc(e)} <button class="b sm p" data-act="reload">Try again</button></div>`;
 
 /* ---- my profile ---- */
 async function loadMe() { try { ui.meData = await api('GET', '/api/me'); } catch (e) { ui.meData = { error: e.message }; } if (ui.tab === 'profile') render(); }
@@ -5706,7 +5708,7 @@ function syncCk() {
   ckUnmount();
   const host = document.createElement('div'); host.className = 'ckhost'; host.innerHTML = '<p class="mut">Loading...</p>'; v.appendChild(host);
   const cur = ckCur = { tab: ui.tab, host }, c = CK[ui.tab];
-  Promise.all([loadScript('/checkin/lucide.min.js')].concat(c.pre.map(loadScript))).then(() => loadScript(c.src)).then(() => {
+  Promise.all(c.pre.map(loadScript)).then(() => loadScript(c.src)).then(() => {
     if (ckCur !== cur) return;
     host.innerHTML = '';
     window[c.mod].mount(host);
@@ -5791,6 +5793,116 @@ function paintImp() {
   paintImpH();
 }
 
+
+/* ---- theme (Auto / Light / Dark; theme.js owns the state) ---- */
+const THEME_MODES = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']];
+const THEME_ICON = {
+  auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 000-18z" fill="currentColor"/>',
+  light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  dark: '<path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z"/>'
+};
+const themeMode = () => (window.CSGTheme ? window.CSGTheme.get() : 'auto');
+function themeSeg() {
+  const cur = themeMode();
+  return `<div class="seg" role="group" aria-label="Theme">${THEME_MODES.map(([m, l]) => `<button type="button" class="${m === cur ? 'on' : ''}" data-act="theme" data-m="${m}" aria-pressed="${m === cur}">${l}</button>`).join('')}</div>`;
+}
+function paintTheme() {
+  const cur = themeMode();
+  document.querySelectorAll('[data-act="theme"]').forEach(b => { const on = b.dataset.m === cur; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const tb = $('#themebtn');
+  if (tb) { tb.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${THEME_ICON[cur]}</svg>`; const l = THEME_MODES.find(x => x[0] === cur)[1]; tb.title = 'Theme: ' + l + ' (click to change)'; tb.setAttribute('aria-label', 'Theme: ' + l + '. Click to change.'); }
+}
+document.addEventListener('csg-theme', paintTheme);
+
+/* ---- off-canvas drawer (below 760px) ---- */
+let drawerOpen = false, drawerFrom = null;
+function drawerEl() {
+  let d = $('#drawer');
+  if (!d) {
+    const bk = document.createElement('div'); bk.id = 'drawerbk'; bk.dataset.act = 'drawerclose'; document.body.appendChild(bk);
+    d = document.createElement('aside'); d.id = 'drawer'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', 'Menu'); d.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(d);
+  }
+  return d;
+}
+function paintDrawer() {
+  const d = drawerEl();
+  const groups = me ? NAV.map(g => {
+    const its = g.items.filter(allowedTab); if (!its.length) return '';
+    const label = g.label || TAB_LABEL[its[0]];
+    return `<div class="dr-h">${esc(label)}</div>` + its.map(k => `<button type="button" class="dr-i ${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${tabIcon(k)}${esc(TAB_LABEL[k])}</button>`).join('');
+  }).join('') : '';
+  d.innerHTML = `<div class="dr-top"><span class="logobadge"><img src="/brand/logo" alt="CSG Portal" width="67" height="30"></span><button type="button" class="dr-x" data-act="drawerclose" aria-label="Close menu"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="dr-body">${groups}</div>
+    <div class="dr-foot">${me ? `<div class="dr-user"><b>${esc(me.name)}</b><span>${esc(me.email)}</span></div>` : ''}
+      ${themeSeg()}
+      <div class="row">${me ? '<button type="button" class="b" data-act="account">Account</button><button type="button" class="b d" data-act="signout">Sign out</button>' : ''}</div></div>`;
+  paintTheme();
+}
+function drawerFocusables() { return [...drawerEl().querySelectorAll('button')]; }
+function openDrawer() {
+  if (drawerOpen) return;
+  closeMenu(); paintDrawer();
+  drawerOpen = true; drawerFrom = document.activeElement;
+  document.body.classList.add('dr-open'); document.body.style.overflow = 'hidden';
+  drawerEl().setAttribute('aria-hidden', 'false'); $('#menubtn').setAttribute('aria-expanded', 'true');
+  const first = drawerEl().querySelector('.dr-i.on') || drawerEl().querySelector('.dr-i') || drawerEl().querySelector('.dr-x');
+  setTimeout(() => first && first.focus(), 30);
+}
+function closeDrawer(refocus) {
+  if (!drawerOpen) return;
+  drawerOpen = false;
+  document.body.classList.remove('dr-open'); if (!document.querySelector('.overlay')) document.body.style.overflow = '';
+  drawerEl().setAttribute('aria-hidden', 'true'); $('#menubtn').setAttribute('aria-expanded', 'false');
+  if (refocus && drawerFrom && drawerFrom.focus) drawerFrom.focus();
+  drawerFrom = null;
+}
+document.addEventListener('keydown', e => {
+  if (!drawerOpen) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeDrawer(true); return; }
+  if (e.key === 'Tab') {
+    const f = drawerFocusables(); if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
+  }
+});
+window.matchMedia('(min-width:761px)').addEventListener('change', e => { if (e.matches) closeDrawer(); });
+
+/* ---- branding (settings) ---- */
+const reloadLogos = () => { const v = Date.now(); document.querySelectorAll('img[src^="/brand/logo"]').forEach(i => { i.src = '/brand/logo?v=' + v; }); };
+function brandCard() {
+  return `<h3 class="sh">Branding</h3><div class="card pad"><p class="small mut" style="margin-top:0">The logo shows in the portal header, on the sign-in page and on the guest check-in form. It is always shown on a white badge, so a dark logo on a transparent or white background works best. PNG, JPEG or WebP, up to 2 MB.</p>
+    <span class="brand-prev"><img src="/brand/logo" alt="Current logo" width="126" height="56"></span>
+    <div class="bar" style="margin:14px 0 0"><button class="b p" type="button" data-act="brandpick">Upload new logo</button><button class="b d" type="button" data-act="brandreset">Reset to default</button>
+    <input type="file" id="brandfile" data-chg="brandfile" accept="image/png,image/jpeg,image/webp" hidden><span id="brandmsg" class="small" role="alert"></span></div></div>`;
+}
+const brandMsg = (t, bad) => { const m = $('#brandmsg'); if (m) { m.textContent = t; m.style.color = bad ? 'var(--bad)' : 'var(--mut)'; } };
+async function brandUpload(f, inp) {
+  if (!f) return;
+  if (f.size > 2 * 1024 * 1024) { brandMsg('Logo must be 2 MB or smaller.', true); inp.value = ''; return; }
+  brandMsg('Uploading...');
+  const fd = new FormData(); fd.append('logo', f);
+  try {
+    const r = await fetch('/api/branding/logo', { method: 'POST', credentials: 'same-origin', body: fd });
+    if (r.status === 401) { location.replace('/login'); return; }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Upload failed (' + r.status + ')');
+    reloadLogos(); brandMsg('Logo updated.'); toast('Logo updated');
+  } catch (e) { brandMsg(e.message, true); }
+  inp.value = '';
+}
+async function brandReset() {
+  if (!confirm('Reset to the default CSG logo? The uploaded logo will be removed.')) return;
+  try {
+    const r = await fetch('/api/branding/logo', { method: 'DELETE', credentials: 'same-origin' });
+    if (r.status === 401) { location.replace('/login'); return; }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Reset failed (' + r.status + ')');
+    reloadLogos(); brandMsg('Reset to the default logo.'); toast('Logo reset');
+  } catch (e) { brandMsg(e.message, true); }
+}
+
 /* ============================ render + events ============================ */
 const TAB_ICONS = {
   roster: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -5818,8 +5930,9 @@ function render() {
   closeMenu();
   if (me && !allowedTab(ui.tab)) ui.tab = defaultTab();
   if (ckCur) ckCur.host.remove();
-  if (me && !me.pages.length) { ckUnmount(); $('#nav').innerHTML = ''; $('#view').innerHTML = '<div class="note"><b>No pages yet.</b> You do not have access to any pages. Ask an administrator to give you access.</div>'; return; }
+  if (me && !me.pages.length) { ckUnmount(); $('#nav').innerHTML = ''; paintDrawer(); $('#view').innerHTML = '<div class="note"><b>No pages yet.</b> You do not have access to any pages. Ask an administrator to give you access.</div>'; return; }
   $('#nav').innerHTML = navHtml();
+  paintDrawer();
   const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '' }[ui.tab];
   $('#view').innerHTML = connectBanner() + v();
   syncCk();
@@ -5833,7 +5946,13 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const d = b.dataset;
   switch (d.act) {
-    case 'tab': closeMenu(); if (allowedTab(d.tab)) goTab(d.tab); break;
+    case 'tab': closeMenu(); closeDrawer(); if (allowedTab(d.tab)) goTab(d.tab); break;
+    case 'drawer': openDrawer(); break;
+    case 'drawerclose': closeDrawer(true); break;
+    case 'theme': if (window.CSGTheme) window.CSGTheme.set(d.m); break;
+    case 'themecycle': if (window.CSGTheme) window.CSGTheme.set({ auto: 'light', light: 'dark', dark: 'auto' }[window.CSGTheme.get()]); break;
+    case 'brandpick': { const f = $('#brandfile'); if (f) f.click(); break; }
+    case 'brandreset': brandReset(); break;
     case 'grp': if (menuBtn === b) closeMenu(); else openMenu(b, e.detail === 0); break;
     case 'trnsubmit': trnSubmit(d.id); break;
     case 'taedit': taEdit(d.id); break;
@@ -5861,10 +5980,10 @@ document.addEventListener('click', e => {
     case 'rvnav': ui.rv.a = shiftPeriod(ui.rv.mode, ui.rv.a, +d.n); render(); break;
     case 'rvnow': ui.rv.a = ymd(new Date()).slice(0, 8) + '01'; render(); break;
     case 'rvcsv': download('review-' + (ui.rv.f.person && stById(ui.rv.f.person) ? stById(ui.rv.f.person).name.replace(/[^A-Za-z0-9]+/g, '-') + '-' : '') + ui.rv.mode + '-' + periodRange(ui.rv.mode, ui.rv.a).short.replace(/\s+/g, '-') + '.csv', toCSV(reviewCSV()), 'text/csv'); break;
-    case 'connect': case 'account': if (saveState === 'err') { dirty = true; writeFile(); } else showData(); break;
+    case 'connect': case 'account': closeDrawer(); if (saveState === 'err') { dirty = true; writeFile(); } else showData(); break;
     case 'retry': dirty = true; writeFile(); break;
     case 'reload': location.reload(); break;
-    case 'signout': signOut(); break;
+    case 'signout': closeDrawer(); signOut(); break;
     case 'uadd': addLoginModal(); break;
     case 'ubulk': bulkLogins(); break;
     case 'uaudit': ui.showAudit = !ui.showAudit; ui.audit = null; render(); break;
@@ -5884,6 +6003,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target.closest('[data-chg]'); if (!t) return;
   const d = t.dataset;
+  if (d.chg === 'brandfile') { brandUpload(t.files && t.files[0], t); return; }
   if (d.chg === 'trnans') { const s = ui.trnSel = ui.trnSel || {}; (s[d.m] = s[d.m] || { a: [], read: false }).a[+d.q] = +t.value; return; }
   if (d.chg === 'trnread') { const s = ui.trnSel = ui.trnSel || {}; (s[d.m] = s[d.m] || { a: [], read: false }).read = t.checked; const bt = t.closest('.card').querySelector('[data-act=trnsubmit]'); if (bt) bt.disabled = !t.checked; return; }
   if (d.chg === 'taf') { ui.taF = t.value; render(); return; }

@@ -3,18 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>CSG Portal</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/app.css">
-<link rel="stylesheet" href="/checkin/portal-ck.css">
 </head>
 <body>
 <header>
-  <div class="brand"><span class="logo"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2.5v3.5M16 2.5v3.5M9 15l2 2 4-4"/></svg></span><h1>CSG Portal</h1></div>
-  <nav id="nav"></nav>
+  <button id="menubtn" class="hamb" type="button" data-act="drawer" aria-label="Open menu" aria-expanded="false" aria-controls="drawer"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <h1 class="brand"><span class="logobadge"><img src="/brand/logo" alt="CSG" width="81" height="36"></span><span class="sr"> Portal</span></h1>
+  <nav id="nav" aria-label="Main"></nav>
+  <button id="themebtn" type="button" data-act="themecycle" aria-label="Theme"></button>
   <button id="status" class="bad" data-act="connect">Loading...</button>
   <button id="whoami" class="who" data-act="account" title="Account"></button>
 </header>

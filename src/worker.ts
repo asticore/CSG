@@ -271,7 +271,7 @@ app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 /* ------------------------------ pages and static files ------------------------------ */
 const PUBLIC_FILES = new Set(['/theme.js', '/login.js', '/auth.css', '/favicon.svg', '/checkin/form.js', '/checkin/checkin.css', '/checkin/lucide.min.js']);
 // The portal shell is the same for every login; what each person sees is decided by their pages (server-enforced).
-const PORTAL_FILES = (p: string) => p === '/app.js' || p === '/checkin/portal-ck.css' || p.startsWith('/vendor/');
+const PORTAL_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
 const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me']);
 // Scripts that belong to one page: served only to people allowed that page.
 const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/xlsx.full.min.js': 'checkin', '/checkin/gate.js': 'gate' };

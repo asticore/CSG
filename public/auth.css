@@ -1,20 +1,24 @@
-:root{--navy:#0b1f4d;--blue:#1d4ed8;--blue-d:#1e40af;--bg:#f5f7fc;--txt:#1d2433;--mut:#667085;--line:#d9e0ee;--bad:#b42318;--ok:#067647}
+:root{color-scheme:light;--navy:#0b1f4d;--navy2:#132e6b;--blue:#1d4ed8;--blue-d:#1e40af;--bg:#f5f7fc;--txt:#1d2433;--mut:#667085;--line:#d9e0ee;--bad:#b42318;--ok:#067647;--card:#fff;--inp:#fff;--shadow:0 24px 60px rgba(11,31,77,.3);--err-bg:#fef3f2;--err-line:#fecdca;--ok-bg:#ecfdf3;--ok-line:#abefc6;--ring:rgba(29,78,216,.25);--hd1:#0b1f4d;--hd2:#132e6b}
+:root[data-theme="dark"]{color-scheme:dark;--blue:#3b6cf0;--blue-d:#2f5fe0;--bg:#0a101d;--txt:#e5eaf5;--mut:#9aa6c1;--line:#2e3c5c;--bad:#ffb3b8;--ok:#86efac;--card:#111a2d;--inp:#0c1424;--shadow:0 24px 60px rgba(0,0,0,.6);--err-bg:#3a1519;--err-line:#6b2a31;--ok-bg:#12361f;--ok-line:#1f5a34;--ring:rgba(107,155,255,.35);--hd1:#0a1226;--hd2:#101c3b}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:16px;font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--txt);background:linear-gradient(180deg,var(--navy) 0,#132e6b 260px,var(--bg) 260px)}
-.box{width:100%;max-width:420px;background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(11,31,77,.3);padding:28px 24px}
-.brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
-.logo{width:42px;height:42px;border-radius:12px;background:var(--navy);display:grid;place-items:center}
-.logo svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+body{margin:0;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px;font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--txt);background:linear-gradient(180deg,var(--hd1) 0,var(--hd2) 260px,var(--bg) 260px)}
+.box{width:100%;max-width:420px;background:var(--card);border-radius:16px;box-shadow:var(--shadow);padding:28px 24px;border:1px solid var(--line)}
+.brand{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;margin-bottom:10px}
+.logobadge{display:inline-flex;background:#fff;border-radius:10px;padding:4px 8px;box-shadow:0 0 0 1px var(--line)}
+.logobadge img{display:block;height:50px;width:auto;max-width:100%}
 h1{font-size:20px;margin:0;line-height:1.2}
 .sub{color:var(--mut);font-size:14px;margin:2px 0 0}
 label{display:block;font-size:13px;font-weight:600;margin:14px 0 4px}
-input{width:100%;font:inherit;font-size:16px;padding:12px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--txt)}
-input:focus{outline:3px solid rgba(29,78,216,.25);border-color:var(--blue)}
-button{width:100%;margin-top:20px;font:inherit;font-weight:700;padding:13px;border:0;border-radius:10px;background:var(--blue);color:#fff;cursor:pointer;min-height:48px}
-button:hover{background:var(--blue-d)}
-button:disabled{opacity:.6;cursor:wait}
+input{width:100%;font:inherit;font-size:16px;padding:12px 12px;border:1px solid var(--line);border-radius:10px;background:var(--inp);color:var(--txt)}
+input:focus{outline:3px solid var(--ring);border-color:var(--blue)}
+.box button{width:100%;margin-top:20px;font:inherit;font-weight:700;padding:13px;border:0;border-radius:10px;background:var(--blue);color:#fff;cursor:pointer;min-height:48px}
+.box button:hover{background:var(--blue-d)}
+.box button:disabled{opacity:.6;cursor:wait}
 .msg{margin-top:14px;font-size:14px;padding:10px 12px;border-radius:10px;display:none}
-.msg.err{display:block;background:#fef3f2;color:var(--bad);border:1px solid #fecdca}
-.msg.ok{display:block;background:#ecfdf3;color:var(--ok);border:1px solid #abefc6}
+.msg.err{display:block;background:var(--err-bg);color:var(--bad);border:1px solid var(--err-line)}
+.msg.ok{display:block;background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-line)}
 .foot{margin-top:18px;font-size:12px;color:var(--mut);text-align:center}
+.themesel{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
+.themesel button{font:inherit;font-size:12px;font-weight:600;color:var(--mut);background:transparent;border:0;border-radius:999px;padding:7px 14px;min-height:34px;cursor:pointer}
+.themesel button[aria-pressed=true]{background:var(--blue);color:#fff}

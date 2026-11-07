@@ -1,34 +1,39 @@
 <!DOCTYPE html>
-<html lang="en" class="h-full bg-slate-950 text-slate-100">
+<html lang="en" class="h-full bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
   <meta name="referrer" content="no-referrer">
   <title>Guest Entry Security Check - Chanukah in the City 2026</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/checkin/checkin.css">
 </head>
-<body class="min-h-full font-sans antialiased bg-slate-950 text-slate-100 selection:bg-indigo-500 selection:text-white">
+<body class="min-h-full font-sans antialiased bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-indigo-500 selection:text-white">
 
-  <header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40 px-3 py-2 flex items-center justify-between">
-    <div class="flex items-center space-x-2">
-      <div class="w-7 h-7 bg-indigo-600 rounded-lg flex items-center justify-center font-black text-xs shadow-lg shadow-indigo-600/30 text-white">
-        E
+  <header class="bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-40 px-3 py-2 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <span class="flex-none inline-flex bg-white rounded-[10px] px-2 py-1 ring-1 ring-slate-200 dark:ring-0"><img src="/brand/logo" alt="CSG" width="63" height="28" class="block h-7 w-auto"></span>
+      <div class="min-w-0">
+        <h1 class="text-xs font-bold leading-tight text-slate-900 dark:text-white">Chanukah in the City 2026</h1>
+        <p class="text-[9px] text-slate-500 dark:text-slate-400">Security Gate &amp; Registration Portal</p>
       </div>
-      <div>
-        <h1 class="text-xs font-bold leading-tight text-white">Chanukah in the City 2026</h1>
-        <p class="text-[9px] text-slate-400">Security Gate &amp; Registration Portal</p>
-      </div>
+    </div>
+    <div id="theme-toggle" role="group" aria-label="Theme" class="flex-none flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-[11px] sm:text-[10px] font-bold">
+      <button type="button" data-theme-set="auto" aria-pressed="false" class="px-2.5 py-1.5 sm:px-2 sm:py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 aria-pressed:bg-indigo-600 aria-pressed:text-white aria-pressed:hover:bg-indigo-600 dark:aria-pressed:text-white">Auto</button>
+      <button type="button" data-theme-set="light" aria-pressed="false" class="px-2.5 py-1.5 sm:px-2 sm:py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 aria-pressed:bg-indigo-600 aria-pressed:text-white aria-pressed:hover:bg-indigo-600 dark:aria-pressed:text-white border-l border-slate-200 dark:border-slate-700">Light</button>
+      <button type="button" data-theme-set="dark" aria-pressed="false" class="px-2.5 py-1.5 sm:px-2 sm:py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 aria-pressed:bg-indigo-600 aria-pressed:text-white aria-pressed:hover:bg-indigo-600 dark:aria-pressed:text-white border-l border-slate-200 dark:border-slate-700">Dark</button>
     </div>
   </header>
 
   <main class="w-full max-w-7xl mx-auto p-2 sm:p-4">
-    <div class="w-full max-w-md mx-auto min-h-[calc(100dvh-4.5rem)] sm:min-h-0 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden relative">
+    <div class="w-full max-w-md mx-auto min-h-[calc(100dvh-4.5rem)] sm:min-h-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden relative">
 
-      <div class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-3 border-b border-slate-800 text-center flex-none">
-        <span class="text-[10px] font-bold tracking-widest text-indigo-400 uppercase">Verification Portal</span>
-        <h2 class="text-sm font-bold text-white leading-snug">Guest Entry Security Check</h2>
+      <div class="bg-gradient-to-r from-white dark:from-slate-900 via-indigo-50 dark:via-indigo-950 to-white dark:to-slate-900 p-3 border-b border-slate-200 dark:border-slate-800 text-center flex-none">
+        <span class="text-[10px] font-bold tracking-widest text-indigo-600 dark:text-indigo-400 uppercase">Verification Portal</span>
+        <h2 class="text-sm font-bold text-slate-900 dark:text-white leading-snug">Guest Entry Security Check</h2>
       </div>
 
       <div class="flex-1 p-3.5 space-y-3 flex flex-col">
@@ -40,55 +45,55 @@
 
             <div class="grid grid-cols-2 gap-2">
               <div>
-                <label for="input-fname" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">First Name *</label>
-                <input type="text" id="input-fname" required maxlength="60" placeholder="John" autocomplete="given-name" autocapitalize="words" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500 transition">
+                <label for="input-fname" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">First Name *</label>
+                <input type="text" id="input-fname" required maxlength="60" placeholder="John" autocomplete="given-name" autocapitalize="words" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition">
               </div>
               <div>
-                <label for="input-lname" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Last Name *</label>
-                <input type="text" id="input-lname" required maxlength="60" placeholder="Doe" autocomplete="family-name" autocapitalize="words" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500 transition">
+                <label for="input-lname" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Last Name *</label>
+                <input type="text" id="input-lname" required maxlength="60" placeholder="Doe" autocomplete="family-name" autocapitalize="words" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition">
               </div>
             </div>
 
             <div class="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2">
               <div>
-                <label for="input-email" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Email *</label>
-                <input type="email" id="input-email" required maxlength="254" placeholder="alex@example.com" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500 transition">
-                <p id="email-fix-hint" class="hidden text-[11px] sm:text-[9px] text-amber-400 mt-0.5 font-medium"></p>
+                <label for="input-email" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Email *</label>
+                <input type="email" id="input-email" required maxlength="254" placeholder="alex@example.com" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition">
+                <p id="email-fix-hint" class="hidden text-[11px] sm:text-[9px] text-amber-700 dark:text-amber-400 mt-0.5 font-medium"></p>
               </div>
               <div>
-                <label for="input-phone" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Phone *</label>
-                <input type="tel" id="input-phone" required maxlength="30" placeholder="0412 345 678" autocomplete="tel" inputmode="tel" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500 transition">
+                <label for="input-phone" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Phone *</label>
+                <input type="tel" id="input-phone" required maxlength="30" placeholder="0412 345 678" autocomplete="tel" inputmode="tel" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition">
               </div>
             </div>
 
             <div>
-              <label for="input-license-file" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Upload Driver's License / ID *</label>
+              <label for="input-license-file" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Upload Driver's License / ID *</label>
               <div class="relative">
                 <input type="file" id="input-license-file" accept="image/*" required class="sr-only">
-                <label for="input-license-file" id="dl-upload-label" class="w-full bg-slate-950 hover:bg-slate-900 border border-dashed border-slate-700 hover:border-indigo-500 rounded-lg py-3 sm:py-2 px-3 flex items-center justify-center space-x-2 cursor-pointer transition">
-                  <i data-lucide="camera" class="w-5 h-5 sm:w-4 sm:h-4 text-indigo-400 flex-none"></i>
-                  <span id="dl-upload-text" class="text-sm sm:text-xs text-slate-300 font-medium truncate">Take Photo or Select File</span>
+                <label for="input-license-file" id="dl-upload-label" class="w-full bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 rounded-lg py-3 sm:py-2 px-3 flex items-center justify-center space-x-2 cursor-pointer transition">
+                  <i data-lucide="camera" class="w-5 h-5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 flex-none"></i>
+                  <span id="dl-upload-text" class="text-sm sm:text-xs text-slate-700 dark:text-slate-300 font-medium truncate">Take Photo or Select File</span>
                 </label>
               </div>
             </div>
 
-            <div class="space-y-2 sm:space-y-1.5 bg-slate-950/70 p-2.5 sm:p-2 rounded-lg border border-slate-800">
+            <div class="space-y-2 sm:space-y-1.5 bg-slate-50 dark:bg-slate-950/70 p-2.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-800">
               <div class="flex items-start space-x-2.5 sm:space-x-2">
-                <input type="checkbox" id="input-terms" required class="mt-0.5 h-5 w-5 sm:h-3.5 sm:w-3.5 flex-none rounded bg-slate-900 border-slate-700 text-indigo-600 focus:ring-indigo-500">
-                <label for="input-terms" class="text-xs sm:text-[10px] text-slate-300 leading-tight">
-                  I agree to the <button type="button" data-act="open-terms" class="text-indigo-400 underline font-bold hover:text-indigo-300">Conditions of Entry</button>.
+                <input type="checkbox" id="input-terms" required class="mt-0.5 h-5 w-5 sm:h-3.5 sm:w-3.5 flex-none rounded bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500">
+                <label for="input-terms" class="text-xs sm:text-[10px] text-slate-700 dark:text-slate-300 leading-tight">
+                  I agree to the <button type="button" data-act="open-terms" class="text-indigo-600 dark:text-indigo-400 underline font-bold hover:text-indigo-700 dark:hover:text-indigo-300">Conditions of Entry</button>.
                 </label>
               </div>
 
               <div class="flex items-start space-x-2.5 sm:space-x-2">
-                <input type="checkbox" id="input-truth" required class="mt-0.5 h-5 w-5 sm:h-3.5 sm:w-3.5 flex-none rounded bg-slate-900 border-slate-700 text-indigo-600 focus:ring-indigo-500">
-                <label for="input-truth" class="text-xs sm:text-[10px] text-slate-300 leading-tight">
+                <input type="checkbox" id="input-truth" required class="mt-0.5 h-5 w-5 sm:h-3.5 sm:w-3.5 flex-none rounded bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500">
+                <label for="input-truth" class="text-xs sm:text-[10px] text-slate-700 dark:text-slate-300 leading-tight">
                   I confirm all information provided is accurate &amp; truthful.
                 </label>
               </div>
             </div>
 
-            <div id="step1-error" role="alert" class="hidden p-2.5 rounded-xl text-xs font-bold bg-rose-950 text-rose-300 border border-rose-800"></div>
+            <div id="step1-error" role="alert" class="hidden p-2.5 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800"></div>
 
             <button type="submit" class="w-full bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white py-3.5 sm:py-2.5 rounded-xl font-bold text-sm sm:text-xs shadow-lg shadow-indigo-600/30 transition flex items-center justify-center space-x-1.5 cursor-pointer">
               <span>Continue to Family / Verification</span>
@@ -102,10 +107,10 @@
           <div>
             <div class="flex items-center justify-between mb-2 gap-2">
               <div>
-                <h3 class="text-sm sm:text-xs font-bold text-white">Accompanying Family / Group</h3>
-                <p class="text-xs sm:text-[10px] text-slate-400">Add children, spouse, or relatives entering with you.</p>
+                <h3 class="text-sm sm:text-xs font-bold text-slate-900 dark:text-white">Accompanying Family / Group</h3>
+                <p class="text-xs sm:text-[10px] text-slate-500 dark:text-slate-400">Add children, spouse, or relatives entering with you.</p>
               </div>
-              <button type="button" data-act="add-family" class="px-3 py-2 sm:px-2 sm:py-1 flex-none bg-indigo-900/60 hover:bg-indigo-800 text-indigo-300 border border-indigo-700/50 rounded-lg text-xs sm:text-[10px] font-bold transition flex items-center space-x-1">
+              <button type="button" data-act="add-family" class="px-3 py-2 sm:px-2 sm:py-1 flex-none bg-indigo-100 dark:bg-indigo-900/60 hover:bg-indigo-200 dark:hover:bg-indigo-800 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700/50 rounded-lg text-xs sm:text-[10px] font-bold transition flex items-center space-x-1">
                 <i data-lucide="plus" class="w-3.5 h-3.5 sm:w-3 sm:h-3"></i>
                 <span>Add Member</span>
               </button>
@@ -114,13 +119,13 @@
             <div id="family-rows-container" class="space-y-2 max-h-[55dvh] sm:max-h-[260px] overflow-y-auto pr-1"></div>
           </div>
 
-          <div class="space-y-2 pt-2 border-t border-slate-800">
-            <div id="family-error" role="alert" class="hidden p-2.5 rounded-xl text-xs font-bold bg-rose-950 text-rose-300 border border-rose-800"></div>
+          <div class="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <div id="family-error" role="alert" class="hidden p-2.5 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800"></div>
             <button type="button" id="verify-btn" data-act="verify" class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-wait text-white py-3.5 sm:py-2.5 rounded-xl font-bold text-sm sm:text-xs shadow-lg shadow-emerald-600/30 transition flex items-center justify-center space-x-1.5 cursor-pointer">
               <i data-lucide="shield-check" class="w-4 h-4"></i>
               <span id="verify-btn-text">Verify &amp; Check Database</span>
             </button>
-            <button type="button" data-act="back" class="w-full py-2.5 sm:py-1.5 text-xs sm:text-[10px] text-slate-400 hover:text-slate-200 transition">
+            <button type="button" data-act="back" class="w-full py-2.5 sm:py-1.5 text-xs sm:text-[10px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition">
               &larr; Back to Primary Info
             </button>
           </div>
@@ -129,14 +134,14 @@
         <!-- RESULT: APPROVED -->
         <div id="result-approved" class="hidden flex-1 space-y-3 text-center flex flex-col justify-between">
           <div>
-            <div class="w-14 h-14 bg-emerald-500/20 border-2 border-emerald-500 text-emerald-400 rounded-full flex items-center justify-center mx-auto my-1 animate-bounce">
+            <div class="w-14 h-14 bg-emerald-500/20 border-2 border-emerald-500 text-emerald-700 dark:text-emerald-400 rounded-full flex items-center justify-center mx-auto my-1 animate-bounce">
               <i data-lucide="check-circle-2" class="w-8 h-8"></i>
             </div>
-            <h3 class="text-base font-bold text-emerald-400">Entry Approved</h3>
-            <p class="text-xs sm:text-[11px] text-slate-300 mt-0.5">Present codes below &amp; Physical Driver's License to Security.</p>
-            <div id="approved-group-list" class="mt-3 bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-2 text-left"></div>
+            <h3 class="text-base font-bold text-emerald-700 dark:text-emerald-400">Entry Approved</h3>
+            <p class="text-xs sm:text-[11px] text-slate-700 dark:text-slate-300 mt-0.5">Present codes below &amp; Physical Driver's License to Security.</p>
+            <div id="approved-group-list" class="mt-3 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 text-left"></div>
           </div>
-          <button type="button" data-act="reset" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
+          <button type="button" data-act="reset" class="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
             New Guest Verification
           </button>
         </div>
@@ -144,17 +149,17 @@
         <!-- RESULT: CONDITIONAL -->
         <div id="result-conditional" class="hidden flex-1 space-y-3 text-center flex flex-col justify-between">
           <div>
-            <div class="w-14 h-14 bg-amber-500/20 border-2 border-amber-500 text-amber-400 rounded-full flex items-center justify-center mx-auto my-1">
+            <div class="w-14 h-14 bg-amber-500/20 border-2 border-amber-500 text-amber-700 dark:text-amber-400 rounded-full flex items-center justify-center mx-auto my-1">
               <i data-lucide="help-circle" class="w-8 h-8"></i>
             </div>
-            <h3 class="text-base font-bold text-amber-400">Conditional Entry</h3>
-            <p class="text-xs sm:text-[11px] text-slate-300">Further verification required at the gate.</p>
-            <div class="mt-3 bg-slate-950 p-3 rounded-xl border border-slate-800 text-left space-y-1 text-xs">
-              <p class="text-slate-300 font-semibold" id="cond-guest-name">--</p>
-              <p class="text-amber-300/90 text-xs sm:text-[11px]">Notice: You may be asked additional security questions prior to admittance.</p>
+            <h3 class="text-base font-bold text-amber-700 dark:text-amber-400">Conditional Entry</h3>
+            <p class="text-xs sm:text-[11px] text-slate-700 dark:text-slate-300">Further verification required at the gate.</p>
+            <div class="mt-3 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-left space-y-1 text-xs">
+              <p class="text-slate-700 dark:text-slate-300 font-semibold" id="cond-guest-name">--</p>
+              <p class="text-amber-800 dark:text-amber-300/90 text-xs sm:text-[11px]">Notice: You may be asked additional security questions prior to admittance.</p>
             </div>
           </div>
-          <button type="button" data-act="reset" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
+          <button type="button" data-act="reset" class="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
             Done / Start Over
           </button>
         </div>
@@ -162,17 +167,17 @@
         <!-- RESULT: REJECTED -->
         <div id="result-rejected" class="hidden flex-1 space-y-3 text-center flex flex-col justify-between">
           <div>
-            <div class="w-14 h-14 bg-rose-500/20 border-2 border-rose-500 text-rose-500 rounded-full flex items-center justify-center mx-auto my-1">
+            <div class="w-14 h-14 bg-rose-500/20 border-2 border-rose-500 text-rose-600 dark:text-rose-500 rounded-full flex items-center justify-center mx-auto my-1">
               <i data-lucide="x-circle" class="w-8 h-8"></i>
             </div>
-            <h3 class="text-base font-bold text-rose-500">Entry Not Approved</h3>
-            <p class="text-xs sm:text-[11px] text-slate-300">We are unable to grant entry at this time.</p>
-            <div class="mt-3 bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs text-slate-300 space-y-2 text-left">
-              <p class="text-slate-400 text-xs sm:text-[11px]">To appeal or inquire about this status, please contact:</p>
-              <a href="mailto:kachorro6@hotmail.com" class="text-indigo-400 font-bold block underline">kachorro6@hotmail.com</a>
+            <h3 class="text-base font-bold text-rose-600 dark:text-rose-500">Entry Not Approved</h3>
+            <p class="text-xs sm:text-[11px] text-slate-700 dark:text-slate-300">We are unable to grant entry at this time.</p>
+            <div class="mt-3 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 space-y-2 text-left">
+              <p class="text-slate-500 dark:text-slate-400 text-xs sm:text-[11px]">To appeal or inquire about this status, please contact:</p>
+              <a href="mailto:kachorro6@hotmail.com" class="text-indigo-600 dark:text-indigo-400 font-bold block underline">kachorro6@hotmail.com</a>
             </div>
           </div>
-          <button type="button" data-act="reset" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
+          <button type="button" data-act="reset" class="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
             Back to Start
           </button>
         </div>
@@ -180,59 +185,59 @@
         <!-- RESULT: ALREADY PENDING REVIEW -->
         <div id="result-review" class="hidden flex-1 space-y-3 text-center flex flex-col justify-between">
           <div>
-            <div class="w-14 h-14 bg-indigo-500/20 border-2 border-indigo-500 text-indigo-400 rounded-full flex items-center justify-center mx-auto my-1 animate-pulse">
+            <div class="w-14 h-14 bg-indigo-500/20 border-2 border-indigo-500 text-indigo-600 dark:text-indigo-400 rounded-full flex items-center justify-center mx-auto my-1 animate-pulse">
               <i data-lucide="clock" class="w-8 h-8"></i>
             </div>
-            <h3 class="text-base font-bold text-white">Application under review</h3>
-            <p class="text-xs sm:text-[11px] text-indigo-300 font-semibold">Please wait</p>
-            <div class="mt-3 bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs text-slate-300 space-y-1.5 text-left">
+            <h3 class="text-base font-bold text-slate-900 dark:text-white">Application under review</h3>
+            <p class="text-xs sm:text-[11px] text-indigo-700 dark:text-indigo-300 font-semibold">Please wait</p>
+            <div class="mt-3 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 space-y-1.5 text-left">
               <p>Your application is still being reviewed by the event team. Someone will be in contact with you shortly to confirm next steps.</p>
-              <p class="text-xs sm:text-[10px] text-slate-400">Review times may vary depending on venue capacity.</p>
+              <p class="text-xs sm:text-[10px] text-slate-500 dark:text-slate-400">Review times may vary depending on venue capacity.</p>
             </div>
           </div>
-          <button type="button" data-act="reset" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
+          <button type="button" data-act="reset" class="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
             Back to Start
           </button>
         </div>
 
         <!-- RESULT: NOT FOUND (ADDITIONAL REGISTRATION QUESTIONS) -->
         <div id="result-new-guest" class="hidden flex-1 space-y-2 text-left">
-          <div class="bg-indigo-950/60 p-2.5 rounded-xl border border-indigo-800/60">
-            <h3 class="text-sm sm:text-xs font-bold text-indigo-300">No Record Found</h3>
-            <p class="text-xs sm:text-[10px] text-indigo-200">Please provide the details below for security review.</p>
+          <div class="bg-indigo-50 dark:bg-indigo-950/60 p-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800/60">
+            <h3 class="text-sm sm:text-xs font-bold text-indigo-700 dark:text-indigo-300">No Record Found</h3>
+            <p class="text-xs sm:text-[10px] text-indigo-800 dark:text-indigo-200">Please provide the details below for security review.</p>
           </div>
 
           <form id="new-guest-form" class="space-y-2.5 sm:space-y-2">
             <input type="text" name="website" id="ng-website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;opacity:0">
             <div>
-              <label for="ng-social" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Social Media Handle (Optional)</label>
-              <input type="text" id="ng-social" maxlength="80" placeholder="@instagram_user" autocapitalize="none" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500">
+              <label for="ng-social" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Social Media Handle (Optional)</label>
+              <input type="text" id="ng-social" maxlength="80" placeholder="@instagram_user" autocapitalize="none" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">
             </div>
 
             <div>
-              <label for="ng-residence" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Place of Residence (City / Suburb) *</label>
-              <input type="text" id="ng-residence" required maxlength="120" placeholder="Brisbane, QLD" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500">
+              <label for="ng-residence" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Place of Residence (City / Suburb) *</label>
+              <input type="text" id="ng-residence" required maxlength="120" placeholder="Brisbane, QLD" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">
             </div>
 
             <div>
-              <label for="ng-community" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Community Membership (Optional)</label>
-              <input type="text" id="ng-community" maxlength="120" placeholder="Chabad Brisbane / Local Synagogue" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500">
+              <label for="ng-community" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Community Membership (Optional)</label>
+              <input type="text" id="ng-community" maxlength="120" placeholder="Chabad Brisbane / Local Synagogue" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">
             </div>
 
             <div class="space-y-1">
-              <label for="ng-verifier-fname" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Who can vouch for you in the community? (Optional)</label>
+              <label for="ng-verifier-fname" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Who can vouch for you in the community? (Optional)</label>
               <div class="grid grid-cols-2 gap-1.5">
-                <input type="text" id="ng-verifier-fname" maxlength="60" placeholder="Voucher First Name" aria-label="Voucher first name" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500">
-                <input type="text" id="ng-verifier-lname" maxlength="60" placeholder="Voucher Last Name" aria-label="Voucher last name" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500">
+                <input type="text" id="ng-verifier-fname" maxlength="60" placeholder="Voucher First Name" aria-label="Voucher first name" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">
+                <input type="text" id="ng-verifier-lname" maxlength="60" placeholder="Voucher Last Name" aria-label="Voucher last name" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">
               </div>
             </div>
 
             <div>
-              <label for="ng-accompanying" class="block text-[11px] sm:text-[10px] font-medium text-slate-300 mb-0.5">Who else is coming with you that needs checking? (Optional)</label>
-              <input type="text" id="ng-accompanying" maxlength="500" placeholder="Names of additional party members" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-white focus:outline-none focus:border-indigo-500">
+              <label for="ng-accompanying" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Who else is coming with you that needs checking? (Optional)</label>
+              <input type="text" id="ng-accompanying" maxlength="500" placeholder="Names of additional party members" class="w-full bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">
             </div>
 
-            <div id="ng-error" role="alert" class="hidden p-2.5 rounded-xl text-xs font-bold bg-rose-950 text-rose-300 border border-rose-800"></div>
+            <div id="ng-error" role="alert" class="hidden p-2.5 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800"></div>
 
             <button type="submit" id="ng-submit" class="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-wait text-white py-3.5 sm:py-2 rounded-xl font-bold text-sm sm:text-xs shadow-lg shadow-indigo-600/30 transition">
               Submit Application for Review
@@ -243,17 +248,17 @@
         <!-- RESULT: APPLICATION RECEIVED -->
         <div id="result-pending-wait" class="hidden flex-1 space-y-3 text-center flex flex-col justify-between">
           <div>
-            <div class="w-14 h-14 bg-indigo-500/20 border-2 border-indigo-500 text-indigo-400 rounded-full flex items-center justify-center mx-auto my-1 animate-pulse">
+            <div class="w-14 h-14 bg-indigo-500/20 border-2 border-indigo-500 text-indigo-600 dark:text-indigo-400 rounded-full flex items-center justify-center mx-auto my-1 animate-pulse">
               <i data-lucide="clock" class="w-8 h-8"></i>
             </div>
-            <h3 class="text-base font-bold text-white">Application Received</h3>
-            <p class="text-xs sm:text-[11px] text-indigo-300 font-semibold">Please wait</p>
-            <div class="mt-3 bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs text-slate-300 space-y-1.5 text-left">
+            <h3 class="text-base font-bold text-slate-900 dark:text-white">Application Received</h3>
+            <p class="text-xs sm:text-[11px] text-indigo-700 dark:text-indigo-300 font-semibold">Please wait</p>
+            <div class="mt-3 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 space-y-1.5 text-left">
               <p>Someone will be in contact with you shortly to confirm next steps.</p>
-              <p class="text-xs sm:text-[10px] text-slate-400">Review times may vary depending on venue capacity.</p>
+              <p class="text-xs sm:text-[10px] text-slate-500 dark:text-slate-400">Review times may vary depending on venue capacity.</p>
             </div>
           </div>
-          <button type="button" data-act="reset" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
+          <button type="button" data-act="reset" class="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 py-3 sm:py-2 rounded-xl text-sm sm:text-xs font-semibold transition">
             Back to Start
           </button>
         </div>
@@ -261,11 +266,11 @@
         <!-- LINK EXPIRED (server said 404) -->
         <div id="result-expired" class="hidden flex-1 space-y-3 text-center flex flex-col justify-between">
           <div>
-            <div class="w-14 h-14 bg-amber-500/20 border-2 border-amber-500 text-amber-400 rounded-full flex items-center justify-center mx-auto my-1">
+            <div class="w-14 h-14 bg-amber-500/20 border-2 border-amber-500 text-amber-700 dark:text-amber-400 rounded-full flex items-center justify-center mx-auto my-1">
               <i data-lucide="clock" class="w-8 h-8"></i>
             </div>
-            <h3 class="text-base font-bold text-amber-400">Link expired</h3>
-            <div class="mt-3 bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs text-slate-300 text-left">
+            <h3 class="text-base font-bold text-amber-700 dark:text-amber-400">Link expired</h3>
+            <div class="mt-3 bg-slate-50 dark:bg-slate-950 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 text-left">
               <p>This form link has expired or is not valid. Please ask the event team for a new link.</p>
             </div>
           </div>
@@ -273,8 +278,8 @@
 
       </div>
 
-      <div class="bg-slate-950 p-2 border-t border-slate-800 text-center flex-none">
-        <p class="text-xs sm:text-[10px] text-amber-400 font-semibold">
+      <div class="bg-slate-50 dark:bg-slate-950 p-2 border-t border-slate-200 dark:border-slate-800 text-center flex-none">
+        <p class="text-xs sm:text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
           &#9733; VIPs: If you are a VIP, please contact your QLD representative upon arrival.
         </p>
       </div>
@@ -285,99 +290,99 @@
   <!-- ========================================== -->
   <!-- MODAL: CONDITIONS OF ENTRY                -->
   <!-- ========================================== -->
-  <div id="modal-terms" role="dialog" aria-modal="true" aria-label="Conditions of Entry" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-4 sm:p-6 space-y-4 shadow-2xl max-h-[85dvh] flex flex-col">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3 flex-none">
+  <div id="modal-terms" role="dialog" aria-modal="true" aria-label="Conditions of Entry" class="hidden fixed inset-0 z-50 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full p-4 sm:p-6 space-y-4 shadow-2xl max-h-[85dvh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 flex-none">
         <div>
-          <h3 class="text-sm font-bold text-white">CONDITIONS OF ENTRY</h3>
-          <p class="text-[11px] text-indigo-400 font-semibold">Chanukah in the City 2026</p>
+          <h3 class="text-sm font-bold text-slate-900 dark:text-white">CONDITIONS OF ENTRY</h3>
+          <p class="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold">Chanukah in the City 2026</p>
         </div>
-        <button data-act="close-terms" class="text-slate-400 hover:text-white p-1">
+        <button data-act="close-terms" class="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white p-1">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
 
       <!-- Scrollable Conditions Document -->
-      <div class="flex-1 overflow-y-auto space-y-3 text-xs text-slate-300 pr-2 font-light leading-relaxed">
-        <p class="font-bold text-slate-200">Sunday 6 December 2026 | Rainforest Green and Liana Lounge, South Bank Parklands, Brisbane</p>
+      <div class="flex-1 overflow-y-auto space-y-3 text-xs text-slate-700 dark:text-slate-300 pr-2 font-light leading-relaxed">
+        <p class="font-bold text-slate-800 dark:text-slate-200">Sunday 6 December 2026 | Rainforest Green and Liana Lounge, South Bank Parklands, Brisbane</p>
         
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">1. APPLICATION</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">1. APPLICATION</h4>
           <p>These conditions apply to every person who enters the event area. By entering, you agree to be bound by them. The event is organised by Chabad Brisbane (the Organiser) with the approval of South Bank Corporation (SBC). These Conditions of Entry apply within the designated event area approved by South Bank Corporation. The event boundaries and designated entry and exit points have been identified on the approved event site plan and may be provided upon written request.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">2. ADMISSION</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">2. ADMISSION</h4>
           <p>Entry is free. All attendees must pass through the security screening point at the entry, including a metal detector, before entering the event area. The Organiser may refuse entry to, or ask to leave, any person on reasonable grounds relating to safety, security, crowd capacity, behaviour, or a breach of these conditions or of a lawful direction from security staff, SBC, police or emergency services. Admission decisions are made on the basis of safety, behaviour and capacity. Security staff reserve the right to refuse entry for any reason they deem necessary based on these terms. Any person who refuses to comply with lawful directions from security personnel, or who refuses to leave the event area when directed to do so on reasonable safety, security, public order or behavioural grounds, may be referred to police immediately. This provision applies both to persons seeking admission and to attendees who have already entered the event area. Any action taken by security personnel will be in accordance with applicable laws and their lawful authority.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">3. CAPACITY AND ENTRY POINTS</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">3. CAPACITY AND ENTRY POINTS</h4>
           <p>Entry to the event area is permitted only through the designated security screening entrance. All attendees must complete the required security screening before admission. Following successful screening, security personnel will issue and apply an identification wristband. Attendees who leave the event area must present their wristband and undergo security screening again before re-entry. Wristbands must remain visible and must not be transferred to another person. Entry through fences, emergency exits, restricted areas or any access point other than the designated entrance is prohibited, except where expressly authorised. Admission and re-entry may be temporarily suspended or restricted for safety, security or crowd capacity reasons. Emergency access and evacuation routes must remain clear at all times.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">4. SECURITY SCREENING</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">4. SECURITY SCREENING</h4>
           <p>As a condition of entry, all attendees and their bags must pass through security screening by licensed or supervised by licensed security staff, which may include a walk-through or handheld metal detector and a bag check. All patrons wishing to enter the venue must go through security screening including bag checks. Any person who does not consent to screening will be refused entry. This does not limit any power that police have by law. All security screening will be conducted respectfully and professionally, with appropriate consideration for individual privacy, dignity, disabilities, mobility requirements and medical needs. Reasonable adjustments and alternative screening methods will be provided where appropriate, including for attendees with medical devices, mobility aids or other accessibility requirements. All screening will be conducted in accordance with applicable laws and the authority of licensed security personnel.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">5. PROHIBITED ITEMS</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">5. PROHIBITED ITEMS</h4>
           <p>The following may not be brought into the event area: weapons or anything that could be used as a weapon (including knives), explosives, fireworks and flares, glass bottles and containers, illegal drugs, alcohol, drones, bags or backpacks larger than A4 size (approximately 30 cm x 21 cm), and any item that security staff reasonably consider a risk to safety. Assistance animals are welcome. Other animals are not permitted. Banners, flags, signs or placards may be refused where they are threatening, abusive or likely to disrupt the event. Organised protests or demonstrations are not permitted inside the event area. Flags other than the Australian National Flag are not permitted in the event area, and security personnel will not allow them to be brought in, except flags authorised in advance by the Organiser. This rule applies equally to all attendees. Any person carrying a prohibited item may be refused entry until the item has been removed from the event area. The Organiser and security personnel are not responsible for storing or safeguarding prohibited items and will be discarded upon entry. Attendees must not touch, move, open or interfere with any suspicious or unattended item. Any suspicious or unattended item must be reported immediately to security personnel or police.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">6. BEHAVIOUR</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">6. BEHAVIOUR</h4>
           <p>All attendees must behave safely and respectfully. Threatening, abusive, harassing or vilifying behaviour, climbing on structures, fences or equipment, tampering with equipment, and smoking or vaping in the event area are not permitted. Attendees must follow the directions of security staff, event staff, SBC, police and emergency services. A person who breaches these conditions may be removed from the event and refused re-entry. Attendees must comply with all lawful directions issued by security personnel, event staff, police and emergency services. Any person whose behaviour presents a safety or security concern, threatens others, disrupts public order or breaches these Conditions of Entry may be directed to leave the event area. Where a person refuses to comply with a lawful direction or refuses to leave, police may be requested to attend and manage the situation. The display, distribution or recitation of any symbol, image or expression that is prohibited under Queensland law is not permitted in the event area, and may be reported to police.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">7. CHILDREN</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">7. CHILDREN</h4>
           <p>Children must be supervised by a parent or guardian at all times. Event staff and volunteers are not responsible for supervising children. If a child is lost, or you find a child who is lost, please go to the information point or tell any security or event staff member immediately.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">8. ACTIVITIES AND FOOD</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">8. ACTIVITIES AND FOOD</h4>
           <p>Participation in activities is voluntary and must follow the instructions of activity staff. Some activities have age or size limits. Food may contain allergens. Please speak to the food staff before eating if you have an allergy.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">9. HEALTH AND SAFETY</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">9. HEALTH AND SAFETY</h4>
           <p>A designated first aid station will be available during the event. Its location will be identified on the event map and confirmed before the event. Attendees must immediately report any injury, medical emergency, suspicious activity, unattended item or safety hazard to security or event staff. In the event of an emergency or evacuation, all attendees must follow the lawful directions of security personnel, police and emergency services. Emergency instructions may be communicated through public announcements or directly by authorised personnel. Attendees must keep emergency access and evacuation routes clear and must not obstruct emergency personnel.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">10. PHOTOGRAPHY AND FILMING</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">10. PHOTOGRAPHY AND FILMING</h4>
           <p>The event may be photographed and filmed for the Organiser's records and for community communications. By entering, you consent to being photographed or filmed in general crowd scenes. If you do not wish to appear, please tell event staff. Images in which children are individually identifiable will not be published without parent or guardian consent. Commercial filming, drones and live streaming by attendees for commercial purposes are not permitted without the Organiser's written approval. Only pre-approved patrons may film or take photos with professional equipment, by entering, you agree that you make be asked to leave if filmed.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">11. PERSONAL PROPERTY</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">11. PERSONAL PROPERTY</h4>
           <p>You are responsible for your own belongings. To the extent permitted by law, the Organiser and SBC are not responsible for lost, stolen or damaged property.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">12. LIABILITY</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">12. LIABILITY</h4>
           <p>Nothing in these conditions excludes, restricts or modifies any right or remedy that you have under the Australian Consumer Law or any other law that cannot be excluded. Subject to that, and to the extent permitted by law, the Organiser is not liable for any loss or damage caused by the acts of third parties, or by an attendee's failure to follow these conditions or the directions of security and event staff.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">13. CHANGES, WEATHER AND CANCELLATION</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">13. CHANGES, WEATHER AND CANCELLATION</h4>
           <p>The program, layout and entry arrangements may change, and the event may be paused, shortened, relocated or cancelled at short notice because of weather, safety, security or a direction from SBC, police or emergency services.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">14. PRIVACY</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">14. PRIVACY</h4>
           <p>Personal information collected for the event (for example RSVP or registration details) is used to manage the event, including security and safety, and may be shared with the security provider, SBC, police and emergency services where needed. Contact: Tanya Baytelman, Event Manager, kachorro6@hotmail.com.</p>
         </div>
 
         <div>
-          <h4 class="font-bold text-indigo-300 mb-0.5">15. CONTACT</h4>
+          <h4 class="font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">15. CONTACT</h4>
           <p>Event information point and enquiries: Tanya Baytelman, Event Manager, 0426 428 385, kachorro6@hotmail.com. Security and first aid points will be shown on the event map at the entry.</p>
         </div>
       </div>
 
-      <div class="pt-3 border-t border-slate-800 flex-none">
+      <div class="pt-3 border-t border-slate-200 dark:border-slate-800 flex-none">
         <button data-act="close-terms" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white py-2 rounded-xl text-xs font-bold transition">
           I Understand & Close
         </button>

@@ -34,6 +34,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
       - run: npm ci
+      - run: npm run build:css
       - run: npm run typecheck
       - name: Apply D1 migrations (only unapplied ones run)
         run: npx wrangler d1 migrations apply csg --remote

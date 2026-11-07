@@ -5453,12 +5453,14 @@ function permCard() {
   if (!me.owner) return '';
   if (ui.perms === undefined) { ui.perms = null; loadPerms(); }
   if (!ui.perms) return '<h3>Page permissions</h3><p class="mut">Loading...</p>';
-  const P = ui.perms, others = P.admins.filter(x => !x.owner);
+  const P = ui.perms, others = P.admins.filter(x => !x.owner), everyone = (P.people || []).filter(x => !x.owner);
   const rows = P.pages.map(p => {
     const a = P.access[p.key] || { mode: 'owner', users: [] };
+    const list = p.team ? everyone : others;
+    const lab = x => esc(x.name) + (p.team && x.role !== 'admin' ? ' (volunteer)' : '');
     return `<tr><td><b>${esc(p.label)}</b></td><td><select data-chg="pgmode" data-page="${esc(p.key)}">
-      <option value="owner" ${a.mode === 'owner' ? 'selected' : ''}>Only me (owner)</option><option value="admins" ${a.mode === 'admins' ? 'selected' : ''}>All administrators</option><option value="selected" ${a.mode === 'selected' ? 'selected' : ''}>Selected administrators</option></select>
-      ${a.mode === 'selected' ? `<div class="checks" style="margin-top:6px">${others.map(x => `<label><input type="checkbox" data-chg="pguser" data-page="${esc(p.key)}" data-uid="${esc(x.id)}" ${a.users.includes(x.id) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('') || '<span class="mut small">No other administrators yet.</span>'}</div>` : ''}</td></tr>`;
+      <option value="owner" ${a.mode === 'owner' ? 'selected' : ''}>Only me (owner)</option><option value="admins" ${a.mode === 'admins' ? 'selected' : ''}>All administrators</option>${p.team ? `<option value="all" ${a.mode === 'all' ? 'selected' : ''}>Everyone with a login</option>` : ''}<option value="selected" ${a.mode === 'selected' ? 'selected' : ''}>${p.team ? 'Selected people' : 'Selected administrators'}</option></select>
+      ${a.mode === 'selected' ? `<div class="checks" style="margin-top:6px">${list.map(x => `<label><input type="checkbox" data-chg="pguser" data-page="${esc(p.key)}" data-uid="${esc(x.id)}" ${a.users.includes(x.id) ? 'checked' : ''}> ${lab(x)}</label>`).join('') || `<span class="mut small">No other ${p.team ? 'people' : 'administrators'} yet.</span>`}</div>` : ''}</td></tr>`;
   }).join('');
   return `<h3>Page permissions</h3><div class="card" style="padding:14px;overflow-x:auto"><p class="small mut" style="margin-top:0">Choose who can open each page. You (the owner) always see everything. Changes apply immediately, and the server enforces them: people without a page cannot load its data or use its features, and without <b>Volunteers</b> they only see names and rosters, not contact details or notes. Volunteers only ever see their own profile.</p>
     <table><thead><tr><th>Page</th><th>Who can open it</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -5506,9 +5508,11 @@ const TAB_ICONS = {
   reviews: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   users: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3M12 14v3"/>',
   labs: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/>',
+  checkin: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>',
+  gate: '<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
-const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['settings', 'Settings']];
+const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['checkin', 'Event check-in'], ['gate', 'Gate'], ['settings', 'Settings']];
 const allowedTab = k => !!me && (me.pages || []).includes(k);
 function render() {
   syncActive();
@@ -5527,7 +5531,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const d = b.dataset;
   switch (d.act) {
-    case 'tab': if (allowedTab(d.tab)) { ui.tab = d.tab; render(); } break;
+    case 'tab': if (d.tab === 'checkin' || d.tab === 'gate') { if (allowedTab(d.tab)) location.href = '/' + d.tab; } else if (allowedTab(d.tab)) { ui.tab = d.tab; render(); } break;
     case 'wk': ui.week = d.n === '0' ? mondayOf(new Date()) : addDays(ui.week, 7 * +d.n); render(); break;
     case 'add': openPicker(d.fac, d.st); break;
     case 'cell': openCell(d.fac, d.st); break;

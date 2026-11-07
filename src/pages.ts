@@ -18,7 +18,11 @@ export const PAGES = [
   { key: 'users', label: 'Logins and activity log' },
   { key: 'settings', label: 'Settings' },
   { key: 'labs', label: 'Private (Labs)' },
+  { key: 'checkin', label: 'Event check-in: admin console' },
+  // `team: true` pages can also be given to non-admin logins (e.g. volunteers on the gate).
+  { key: 'gate', label: 'Event check-in: on-the-ground team', team: true },
 ] as const;
+export const TEAM_PAGES: Set<string> = new Set(PAGES.filter((p) => 'team' in p && p.team).map((p) => p.key));
 
 export const PAGE_KEYS: Set<string> = new Set(PAGES.map((p) => p.key));
 
@@ -27,8 +31,8 @@ export const isOwner = (env: Env, u: AuthUser) => u.role === 'admin' && u.email.
 export const isOwnerEmail = (env: Env, email: string) => email.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
 
 export async function pagesFor(env: Env, u: AuthUser): Promise<Set<string>> {
-  if (u.role !== 'admin') return new Set();
   if (isOwner(env, u)) return new Set(PAGE_KEYS);
   const r = await env.DB.prepare(`SELECT DISTINCT page FROM page_access WHERE subject = ? OR subject = ?`).bind(`role:${u.role}`, `user:${u.id}`).all<{ page: string }>();
-  return new Set(r.results.map((x) => x.page).filter((k) => PAGE_KEYS.has(k)));
+  // Non-admin logins can only ever hold team pages, whatever the table says.
+  return new Set(r.results.map((x) => x.page).filter((k) => PAGE_KEYS.has(k) && (u.role === 'admin' || TEAM_PAGES.has(k))));
 }

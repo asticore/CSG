@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "wrangler d1 migrations apply csg --local && wrangler dev --local-upstream localhost:8787 --var BASE_URL:http://localhost:8787 --var ADMIN_EMAIL:admin@example.com",
     "typecheck": "tsc --noEmit",
+    "build:css": "tailwindcss -c tailwind.config.cjs -i checkin.tw.css -o public/checkin/checkin.css --minify",
     "db:migrate:local": "wrangler d1 migrations apply csg --local",
     "db:migrate:remote": "wrangler d1 migrations apply csg --remote",
     "db:new": "wrangler d1 migrations create csg",
@@ -20,7 +21,10 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261028.1",
+    "lucide": "^1.70.0",
+    "tailwindcss": "^3.4.19",
     "typescript": "^7.0.2",
-    "wrangler": "^4.154.0"
+    "wrangler": "^4.154.0",
+    "xlsx": "^0.18.5"
   }
 }

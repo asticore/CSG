@@ -1,0 +1,27 @@
+# CSG Portal - task list
+
+Open items to come back to. Tick them off (`[x]`) in the PR that finishes them.
+
+## Security follow-ups (owner action needed)
+- [ ] Rotate `BETTER_AUTH_SECRET`: run `openssl rand -base64 48` locally, paste into GitHub secret `BETTER_AUTH_SECRET`, re-run the Deploy workflow (everyone signs in again).
+- [ ] Delete the `SETUP_TOKEN` GitHub secret (first admin already exists).
+- [ ] Protect `main` (GitHub -> Settings -> Branches): require a pull request and review from code owners.
+- [ ] Cloudflare Access in front of `csg.australianjews.com` (email one-time PIN) - Claude can do this once a working Cloudflare API token is saved on the `csg` cloud environment (needs Access: Apps and Policies Edit).
+- [ ] Cloudflare rate-limit rule on `/api/auth/*` (needs Zone WAF Edit on the same token).
+- [ ] Revoke the Cloudflare API token used by Claude once the above are done.
+
+## Product
+- [ ] Event check-in: grant access in Settings -> Page permissions ("Event check-in: admin console" for admins, "on-the-ground team" for gate staff, incl. volunteer logins). Both start owner-only.
+- [ ] Event check-in: create a form link (Event check-in -> Form Links), test it on a phone, then share it. Disable/delete it after the event.
+- [ ] Event check-in: import the pre-approved guest list (CSV/XLSX: First Name, Last Name, Email, Phone, Status).
+- [ ] Event check-in: decide whether event name / date / terms text should be editable in the admin console (currently fixed in public/checkin/form.html).
+- [ ] Event check-in: optional Cloudflare Turnstile (bot check) on the public form - needs a Turnstile site key from the Cloudflare dashboard.
+- [ ] Replace SheetJS 0.18.5 (admin import only; npm build has known advisories) with the patched build from the SheetJS CDN or CSV-only import.
+- [ ] After the event: export the roster, then delete guest records and ID photos you no longer need (privacy).
+- [ ] Optional: authenticator-app two-factor sign-in for admins (only if Cloudflare Access is not used).
+
+## Done
+- [x] Event check-in system: public form at expiring /f/<random> links, gate page (/gate), admin console (/checkin).
+- [x] Portal live at https://csg.australianjews.com with Better Auth, D1, R2 backups.
+- [x] Security review and hardening (PR #4).
+- [x] Owner-controlled page permissions (PR #9).

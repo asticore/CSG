@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const root = $('#root');
-let data = null;
+let data = null, canGate = false;
 
 function toast(t) { const e = $('#toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 2600); }
 async function api(method, url, body) {
@@ -69,13 +69,18 @@ function profileHtml(d) {
   ${past.length ? `<div class="card"><h2>Recent shifts</h2>${past.map(shiftHtml).join('')}</div>` : ''}`;
 }
 
+function gateCard() {
+  return canGate ? '<a class="card" href="/gate" style="display:block;text-decoration:none;color:inherit;background:#4f46e5;border-color:#4f46e5;text-align:center;padding:18px"><h2 style="margin:0;color:#fff;font-size:20px">Open gate check-in</h2><p style="margin:4px 0 0;color:#e0e7ff">Scan or enter guest codes at the gate</p></a>' : '';
+}
+
 async function load() {
   try {
     const s = await api('GET', '/api/session');
     if (s.user.role === 'admin') return location.replace('/');
     if (s.user.mustChangePassword) { root.innerHTML = passwordCard(true); wirePassword(); return; }
+    canGate = (s.pages || []).includes('gate');
     data = await api('GET', '/api/me');
-    root.innerHTML = profileHtml(data) + passwordCard(false);
+    root.innerHTML = gateCard() + profileHtml(data) + passwordCard(false);
     wirePassword();
     const pf = $('#pf');
     if (pf) pf.addEventListener('submit', async e => {

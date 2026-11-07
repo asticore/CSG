@@ -7,24 +7,29 @@
   var icons = function () { if (window.lucide) window.lucide.createIcons(); };
 
   var MAX_BYTES = 8 * 1024 * 1024;
-  var STEPS = ['step-1-form', 'step-family', 'result-approved', 'result-conditional', 'result-rejected', 'result-review', 'result-new-guest', 'result-pending-wait', 'result-expired'];
+  var STEPS = ['step-1-form', 'step-licence', 'step-more', 'step-family', 'result-approved', 'result-conditional', 'result-review', 'result-received', 'result-family-done', 'result-expired'];
   var REL_OPTIONS = [['Kid', 'Kid / Child'], ['Spouse', 'Spouse / Partner'], ['Parent', 'Parent'], ['Uncle/Aunt', 'Uncle / Aunt'], ['Relative', 'Relative']];
+  var INPB = 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition';
+  var INP = 'w-full ' + INPB;
 
-  var primary = null;      // { fname, lname, email, phone }
-  var licence = { front: null, back: null };  // Files chosen by the guest
-  var family = [];         // [{ fname, lname, rel }]
-  var pendingRef = null;   // ref returned for a not-found guest
+  var licH = { front: null, back: null, tf: '', tb: '' };   // licence page holder
+  var meH = { front: null, back: null, tf: '', tb: '' };    // applicant's own licence on the more-info page
+  var people = [];       // [{ fname, lname, rel, age, open, front, back, tf, tb }]
+  var curRef = null;     // ref for the current step
+  var famRef = null;     // ref to add family after approval
+  var lastApproved = null;
   var busy = false;
 
+  var ERR_IDS = ['step1-error', 'lic-error', 'more-error', 'family-error'];
   function show(id) {
     STEPS.forEach(function (s) { var el = $(s); if (el) el.classList.toggle('hidden', s !== id); });
     window.scrollTo(0, 0);
     icons();
   }
   function showError(id, msg) { var e = $(id); e.textContent = msg; e.classList.remove('hidden'); }
-  function clearErrors() { ['step1-error', 'family-error', 'ng-error'].forEach(function (id) { $(id).classList.add('hidden'); }); }
+  function clearErrors() { ERR_IDS.forEach(function (id) { $(id).classList.add('hidden'); }); }
 
-  /* ---------- input helpers (from the mock) ---------- */
+  /* ---------- input helpers ---------- */
   function formatPhoneNumber(input) {
     var value = input.value.replace(/\D/g, '');
     if (value.startsWith('04') && value.length <= 10) {
@@ -49,27 +54,7 @@
     }
   }
 
-  /* ---------- licence photos (front + back) ---------- */
-  var SIDE_NAME = { front: 'Front', back: 'Back' };
-  var EMERALD = ['border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/20'];
-  var IDLE = ['border-slate-300', 'dark:border-slate-700', 'bg-slate-50', 'dark:bg-slate-950'];
-  function setDlLabel(side, file) {
-    var text = $('dl-' + side + '-text'), label = $('dl-' + side + '-label'), thumb = $('dl-' + side + '-thumb');
-    thumb.classList.add('hidden'); thumb.removeAttribute('src');
-    if (file) {
-      text.textContent = SIDE_NAME[side] + ' attached: ' + file.name;
-      IDLE.forEach(function (c) { label.classList.remove(c); });
-      EMERALD.forEach(function (c) { label.classList.add(c); });
-      makeThumb(file).then(function (url) {
-        if (url && licence[side] === file) { thumb.src = url; thumb.classList.remove('hidden'); }
-      });
-    } else {
-      text.textContent = 'Take Photo or Select File';
-      EMERALD.forEach(function (c) { label.classList.remove(c); });
-      IDLE.forEach(function (c) { label.classList.add(c); });
-    }
-  }
-  // Small data: URL preview (the page CSP does not allow blob: images).
+  /* ---------- photo helpers ---------- */
   function makeThumb(file) {
     return loadBitmap(file).then(function (bmp) {
       var scale = Math.min(1, 96 / Math.max(bmp.width, bmp.height));
@@ -78,23 +63,8 @@
       cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
       if (bmp.close) bmp.close();
       return cv.toDataURL('image/jpeg', 0.7);
-    }).catch(function () { return null; });
+    }).catch(function () { return ''; });
   }
-  ['front', 'back'].forEach(function (side) {
-    $('input-licence-' + side).addEventListener('change', function (e) {
-      var f = e.target.files && e.target.files[0];
-      if (f && f.size > MAX_BYTES) {
-        e.target.value = '';
-        licence[side] = null;
-        setDlLabel(side, null);
-        showError('step1-error', 'That photo is too large (8 MB maximum). Please choose a smaller one or retake it.');
-        return;
-      }
-      $('step1-error').classList.add('hidden');
-      licence[side] = f || null;
-      setDlLabel(side, licence[side]);
-    });
-  });
 
   // Downscale to <= 1600px on the longest side, JPEG 0.85. Falls back to the original file if the browser cannot decode it.
   function loadBitmap(file) {
@@ -124,154 +94,263 @@
     }).catch(function () { return file; });
   }
 
-  /* ---------- step 1 -> family ---------- */
-  $('checkin-form').addEventListener('submit', function (e) {
-    e.preventDefault();
-    clearErrors();
-    if (!licence.front) { showError('step1-error', "Please add a photo of the FRONT of your driver's licence."); return; }
-    if (!licence.back) { showError('step1-error', "Please add a photo of the BACK of your driver's licence."); return; }
-    if (licence.front.size > MAX_BYTES || licence.back.size > MAX_BYTES) { showError('step1-error', 'That photo is too large (8 MB maximum).'); return; }
-    primary = {
-      fname: $('input-fname').value.trim(),
-      lname: $('input-lname').value.trim(),
-      email: $('input-email').value.trim(),
-      phone: $('input-phone').value.trim()
-    };
-    show('step-family');
-    renderFamilyRows();
+
+  /* ---------- upload boxes (front + back) ---------- */
+  var SIDE_NAME = { front: 'Front', back: 'Back' };
+  function holderOf(key) {
+    if (key === 'lic') return licH;
+    if (key === 'me') return meH;
+    return people[+key.slice(1)] || null;
+  }
+  function boxHtml(key, side, h) {
+    var file = h[side], thumb = h[side === 'front' ? 'tf' : 'tb'], id = 'f-' + key + '-' + side;
+    var cls = file ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20' : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950';
+    return '<div>' + labelHtml(key, side, h) + '<input type="file" id="' + id + '" accept="image/*" data-box="' + key + '" data-side="' + side + '" class="sr-only"></div>';
+  }
+  function labelHtml(key, side, h) {
+    var file = h[side], thumb = h[side === 'front' ? 'tf' : 'tb'], id = 'f-' + key + '-' + side;
+    var cls = file ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20' : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950';
+    return '<label for="' + id + '" class="' + cls + ' w-full hover:border-indigo-500 border border-dashed rounded-lg py-3 sm:py-2 px-3 flex items-center justify-center space-x-2 cursor-pointer transition">' +
+      '<i data-lucide="camera" class="w-5 h-5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 flex-none"></i>' +
+      (thumb ? '<img alt="" src="' + esc(thumb) + '" class="h-9 w-12 sm:h-7 sm:w-10 rounded object-cover flex-none border border-slate-300 dark:border-slate-700">' : '') +
+      '<span class="text-sm sm:text-xs text-slate-700 dark:text-slate-300 font-medium truncate">' + (file ? esc(SIDE_NAME[side] + ' attached: ' + file.name) : 'Licence ' + SIDE_NAME[side].toLowerCase() + ': take photo or select file') + '</span></label>';
+  }
+  function boxesHtml(key, h) { return boxHtml(key, 'front', h) + boxHtml(key, 'back', h); }
+  function renderSimpleBoxes() {
+    $('lic-boxes').innerHTML = boxesHtml('lic', licH);
+    $('me-boxes').innerHTML = boxesHtml('me', meH);
+    icons();
+  }
+  function onFile(e) {
+    var t = e.target;
+    if (!t.matches || !t.matches('input[type=file][data-box]')) return;
+    var key = t.getAttribute('data-box'), side = t.getAttribute('data-side'), h = holderOf(key);
+    if (!h) return;
+    var errId = currentErrId();
+    var f = t.files && t.files[0];
+    if (f && f.size > MAX_BYTES) {
+      t.value = ''; h[side] = null; h[side === 'front' ? 'tf' : 'tb'] = '';
+      showError(errId, 'That photo is too large (8 MB maximum). Please choose a smaller one or retake it.');
+      rerenderBoxes(key); return;
+    }
+    $(errId).classList.add('hidden');
+    h[side] = f || null; h[side === 'front' ? 'tf' : 'tb'] = '';
+    rerenderBoxes(key);
+    if (f) makeThumb(f).then(function (url) { if (h[side] === f && url) { h[side === 'front' ? 'tf' : 'tb'] = url; var lb = document.querySelector('label[for="f-' + key + '-' + side + '"]'); if (lb) { lb.outerHTML = labelHtml(key, side, h); icons(); } } });
+  }
+  function rerenderBoxes(key) {
+    if (key === 'lic' || key === 'me') renderSimpleBoxes(); else renderAllPeople();
+  }
+  document.addEventListener('change', onFile);
+
+  /* ---------- people component (more-info + add family) ---------- */
+  function isFamilyPage() { return !$('step-family').classList.contains('hidden'); }
+  function needsLic(p) { return p.rel !== 'Kid' || (p.age !== '' && +p.age >= 18); }
+  function personHtml(p, i) {
+    var kid = p.rel === 'Kid', k = 'p' + i, under18 = kid && (p.age === '' || +p.age < 18), req = needsLic(p);
+    var done = req && p.front && p.back;
+    var lic;
+    if (under18) lic = '<p class="text-[11px] sm:text-[10px] text-slate-500 dark:text-slate-400">' + (p.age === '' ? 'Enter age to see licence requirements.' : 'No licence needed (under 18)') + '</p>';
+    else lic = '<button type="button" data-act="toggle-lic" data-i="' + i + '" aria-expanded="' + (p.open ? 'true' : 'false') + '" class="px-3 py-2 sm:px-2 sm:py-1 bg-indigo-100 dark:bg-indigo-900/60 hover:bg-indigo-200 dark:hover:bg-indigo-800 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700/50 rounded-lg text-xs sm:text-[10px] font-bold transition">' + (p.open ? 'Hide licence' : 'Upload licence') + '</button>' +
+      (done ? '<span class="text-[11px] sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-400">Licence added</span>' : '<span class="text-[11px] sm:text-[10px] text-amber-700 dark:text-amber-400 font-semibold">Licence required</span>');
+    return '<div class="p-2 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5" data-person="' + i + '">' +
+      '<div class="grid grid-cols-2 gap-1.5">' +
+      '<input type="text" data-i="' + i + '" data-k="fname" maxlength="60" aria-label="First name" placeholder="First Name" autocapitalize="words" value="' + esc(p.fname) + '" class="' + INP + '">' +
+      '<input type="text" data-i="' + i + '" data-k="lname" maxlength="60" aria-label="Last name" placeholder="Last Name" autocapitalize="words" value="' + esc(p.lname) + '" class="' + INP + '"></div>' +
+      '<div class="flex items-center gap-2">' +
+      '<select data-i="' + i + '" data-k="rel" aria-label="Relationship" class="' + INPB + ' flex-1 min-w-0">' +
+      REL_OPTIONS.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (p.rel === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>' +
+      (kid ? '<input type="number" inputmode="numeric" min="0" max="30" step="1" data-i="' + i + '" data-k="age" aria-label="Age" placeholder="Age" value="' + esc(p.age) + '" class="' + INPB + ' w-20 flex-none">' : '') +
+      '<button type="button" data-act="rm-person" data-i="' + i + '" class="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 text-xs sm:text-[10px] font-bold px-2 py-2 sm:py-0.5 flex-none">Remove</button></div>' +
+      '<div class="flex items-center gap-2 flex-wrap">' + lic + '</div>' +
+      (p.open && !under18 ? '<div class="space-y-2 pt-1">' + boxesHtml(k, p) + '</div>' : '') + '</div>';
+  }
+  function renderAllPeople() {
+    var html = people.length ? people.map(personHtml).join('') :
+      '<div class="text-center py-4 text-xs sm:text-[11px] text-slate-500 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">No one added. Tap "Add person" if others are coming with you.</div>';
+    $('people-more').innerHTML = isFamilyPage() ? '' : html;
+    $('people-family').innerHTML = isFamilyPage() ? html : '';
+    icons();
+  }
+  function onPersonEdit(e) {
+    var t = e.target, i = t.getAttribute && t.getAttribute('data-i');
+    var k = t.getAttribute && t.getAttribute('data-k');
+    if (i == null || !k || !people[+i]) return;
+    var p = people[+i], was = needsLic(p);
+    p[k] = t.value;
+    if (k === 'rel' || (k === 'age' && (was !== needsLic(p)))) {
+      if (k === 'rel' && p.rel !== 'Kid') p.age = '';
+      if (k === 'age') p.open = p.open || needsLic(p);
+      renderAllPeople();
+      if (k === 'age') { var el = document.querySelector('#' + (isFamilyPage() ? 'people-family' : 'people-more') + ' input[data-i="' + i + '"][data-k="age"]'); if (el) el.focus(); }
+    }
+  }
+  ['people-more', 'people-family'].forEach(function (id) {
+    $(id).addEventListener('input', onPersonEdit);
+    $(id).addEventListener('change', onPersonEdit);
   });
+  function addPerson() { people.push({ fname: '', lname: '', rel: 'Kid', age: '', open: false, front: null, back: null, tf: '', tb: '' }); renderAllPeople(); var l = document.querySelectorAll('input[data-k="fname"]'); var vis = Array.prototype.filter.call(l, function (n) { return n.offsetParent; }); if (vis.length) vis[vis.length - 1].focus(); }
+
+  /** Validates people; returns an error string (and opens the offending row) or ''. */
+  function validatePeople() {
+    for (var i = 0; i < people.length; i++) {
+      var p = people[i], who = (p.fname.trim() || 'person ' + (i + 1));
+      if (!p.fname.trim() || !p.lname.trim()) return 'Enter a first and last name for person ' + (i + 1) + '.';
+      if (p.rel === 'Kid') {
+        var a = String(p.age).trim();
+        if (a === '' || !/^\d+$/.test(a) || +a > 30) return 'Enter the age of ' + who + ' (0 to 30).';
+      }
+      if (needsLic(p) && (!p.front || !p.back)) { p.open = true; renderAllPeople(); return 'Please add the front and back of the driver\'s licence for ' + who + '.'; }
+    }
+    return '';
+  }
+  function appendPeople(fd, files) {
+    fd.append('family', JSON.stringify(people.map(function (p) { return { fname: p.fname.trim(), lname: p.lname.trim(), rel: p.rel, age: p.rel === 'Kid' ? +p.age : null }; })));
+    people.forEach(function (p, i) {
+      if (!needsLic(p)) return;
+      files.push(['family_' + i + '_front', p.front], ['family_' + i + '_back', p.back]);
+    });
+  }
+  async function attachFiles(fd, files) {
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i][1], b = await prepPhoto(f);
+      fd.append(files[i][0], b, b === f ? (f.name || 'licence') : 'licence.jpg');
+    }
+  }
+
+  /* ---------- page 1: identity ---------- */
+  function consentOk() { return $('input-terms').checked && $('input-truth').checked; }
+  function syncContinue() { $('continue-btn').disabled = busy || !consentOk(); }
+  $('input-terms').addEventListener('change', syncContinue);
+  $('input-truth').addEventListener('change', syncContinue);
+  $('checkin-form').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !consentOk()) { e.preventDefault(); showError('step1-error', 'Please accept the Conditions of Entry and confirm your details are accurate to continue.'); }
+  });
+  $('input-terms').addEventListener('change', function () { if (consentOk()) $('step1-error').classList.add('hidden'); });
+  $('input-truth').addEventListener('change', function () { if (consentOk()) $('step1-error').classList.add('hidden'); });
   $('input-phone').addEventListener('input', function (e) { formatPhoneNumber(e.target); });
   $('input-email').addEventListener('blur', function (e) { autoCorrectEmail(e.target); });
 
-  /* ---------- family ---------- */
-  function renderFamilyRows(focusLast) {
-    var c = $('family-rows-container');
-    if (!family.length) {
-      c.innerHTML = '<div class="text-center py-4 text-xs sm:text-[11px] text-slate-500 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">No family members added. Click "Add Member" if traveling in a group.</div>';
-      return;
-    }
-    c.innerHTML = family.map(function (fam, i) {
-      return '<div class="p-2 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">' +
-        '<div class="grid grid-cols-2 gap-1.5">' +
-        '<input type="text" data-i="' + i + '" data-k="fname" maxlength="60" aria-label="Family member first name" placeholder="First Name" autocapitalize="words" value="' + esc(fam.fname) + '" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[11px] text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">' +
-        '<input type="text" data-i="' + i + '" data-k="lname" maxlength="60" aria-label="Family member last name" placeholder="Last Name" autocapitalize="words" value="' + esc(fam.lname) + '" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[11px] text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">' +
-        '</div><div class="flex items-center justify-between space-x-2">' +
-        '<select data-i="' + i + '" data-k="rel" aria-label="Relationship" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[10px] text-slate-700 dark:text-slate-300">' +
-        REL_OPTIONS.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (fam.rel === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') +
-        '</select>' +
-        '<button type="button" data-act="rm-family" data-i="' + i + '" class="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 text-xs sm:text-[10px] font-bold px-3 py-2 sm:px-2 sm:py-0.5">Remove</button>' +
-        '</div></div>';
-    }).join('');
-    if (focusLast) { var ins = c.querySelectorAll('input[data-k="fname"]'); if (ins.length) ins[ins.length - 1].focus(); }
-  }
-  function onFamilyEdit(e) {
-    var t = e.target, i = t.getAttribute && t.getAttribute('data-i');
-    if (i == null || !family[+i]) return;
-    family[+i][t.getAttribute('data-k')] = t.value; // commit on every keystroke / change
-  }
-  $('family-rows-container').addEventListener('input', onFamilyEdit);
-  $('family-rows-container').addEventListener('change', onFamilyEdit);
-
-  /* ---------- lookup ---------- */
-  function setBusy(btn, textEl, on, label) {
-    busy = on;
-    btn.disabled = on;
-    if (textEl) textEl.textContent = on ? 'Checking, please wait...' : label;
-  }
+  function setBusy(on) { busy = on; syncContinue(); ['lic-btn', 'more-btn', 'family-btn'].forEach(function (id) { $(id).disabled = on; }); }
   function handleHttpError(res, data, errId) {
     if (res.status === 404) { show('result-expired'); return; }
     showError(errId, (data && data.error) || 'Something went wrong. Please try again.');
   }
-
-  async function runLookup() {
+  async function post(path, init, errId) {
     if (busy) return;
-    clearErrors();
-    var btn = $('verify-btn'), txt = $('verify-btn-text');
-    setBusy(btn, txt, true, 'Verify & Check Database');
+    setBusy(true);
     try {
-      var front = await prepPhoto(licence.front), back = await prepPhoto(licence.back);
-      var fd = new FormData();
-      fd.append('fname', primary.fname);
-      fd.append('lname', primary.lname);
-      fd.append('email', primary.email);
-      fd.append('phone', primary.phone);
-      fd.append('terms', '1');
-      fd.append('truth', '1');
-      fd.append('family', JSON.stringify(family.map(function (m) { return { fname: m.fname.trim(), lname: m.lname.trim(), rel: m.rel }; }).filter(function (m) { return m.fname && m.lname; })));
-      fd.append('licence_front', front, front === licence.front ? (licence.front.name || 'licence-front') : 'licence-front.jpg');
-      fd.append('licence_back', back, back === licence.back ? (licence.back.name || 'licence-back') : 'licence-back.jpg');
-      fd.append('website', $('input-website').value || '');
-      var res = await fetch(base + '/lookup', { method: 'POST', body: fd, credentials: 'same-origin' });
+      var res = await fetch(base + path, Object.assign({ method: 'POST', credentials: 'same-origin' }, init));
       var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) { handleHttpError(res, data, 'family-error'); return; }
-      showResult(data);
+      if (!res.ok) { handleHttpError(res, data, errId); return; }
+      showResult(data, errId);
     } catch (err) {
-      showError('family-error', 'Could not reach the server. Check your connection and try again.');
-    } finally {
-      setBusy(btn, txt, false, 'Verify & Check Database');
-    }
+      showError(errId, 'Could not reach the server. Check your connection and try again.');
+    } finally { setBusy(false); }
   }
 
+  $('checkin-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    clearErrors();
+    if (!consentOk()) { showError('step1-error', 'Please accept the Conditions of Entry and confirm your details are accurate to continue.'); return; }
+    var fname = $('input-fname').value.trim(), lname = $('input-lname').value.trim(), email = $('input-email').value.trim(), phone = $('input-phone').value.trim();
+    if (!fname || !lname) { showError('step1-error', 'Enter your first and last name.'); return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showError('step1-error', 'Enter a valid email address.'); return; }
+    if (phone.replace(/\D/g, '').length < 8) { showError('step1-error', 'Enter a valid phone number.'); return; }
+    post('/lookup', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ fname: fname, lname: lname, email: email, phone: phone, terms: true, truth: true, website: $('input-website').value || '' })
+    }, 'step1-error');
+  });
+
+  /* ---------- shared response handling ---------- */
   function showResult(d) {
     switch (d.result) {
+      case 'need_licence':
+        curRef = d.ref; licH = { front: null, back: null, tf: '', tb: '' }; renderSimpleBoxes(); show('step-licence'); break;
+      case 'more_info':
+        curRef = d.ref; meH = { front: null, back: null, tf: '', tb: '' }; people = []; renderSimpleBoxes(); renderAllPeople(); show('step-more'); break;
+      case 'received': curRef = null; famRef = null; show(lastScreen === 'family' ? 'result-family-done' : 'result-received'); break;
       case 'approved':
-        $('approved-group-list').innerHTML = (d.members || []).map(function (m) {
-          return '<div class="flex items-center justify-between p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">' +
-            '<div><span class="text-xs font-bold text-slate-900 dark:text-white block">' + esc(m.name) + '</span>' +
-            '<span class="text-[10px] sm:text-[9px] text-indigo-600 dark:text-indigo-400 font-semibold uppercase">' + esc(m.rel) + '</span></div>' +
-            '<div class="text-right"><span class="text-lg sm:text-sm font-mono font-black text-emerald-700 dark:text-emerald-400 tracking-wider">#' + esc(m.token) + '</span></div></div>';
-        }).join('');
-        show('result-approved'); break;
+        famRef = d.ref; lastApproved = d.members || []; renderApproved(); show('result-approved'); break;
       case 'conditional':
-        $('cond-guest-name').textContent = d.name || '--';
-        show('result-conditional'); break;
-      case 'rejected': show('result-rejected'); break;
+        $('cond-guest-name').textContent = d.name || '--'; show('result-conditional'); break;
       case 'pending': show('result-review'); break;
-      case 'not_found': pendingRef = d.ref; show('result-new-guest'); break;
-      default: showError('family-error', 'Unexpected response. Please try again.');
+      default: showError(currentErrId(), 'Unexpected response. Please try again.');
     }
   }
+  var lastScreen = '';
+  function currentErrId() {
+    for (var i = 0; i < ERR_IDS.length; i++) { var p = $(ERR_IDS[i]).closest('[id^="step-"]'); if (p && !p.classList.contains('hidden')) return ERR_IDS[i]; }
+    return 'step1-error';
+  }
+  function renderApproved() {
+    $('approved-group-list').innerHTML = lastApproved.map(function (m) {
+      var right = m.token
+        ? '<span class="text-lg sm:text-sm font-mono font-black text-emerald-700 dark:text-emerald-400 tracking-wider">#' + esc(m.token) + '</span>'
+        : '<span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ' + (m.status === 'conditional' ? 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800' : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800') + '">' + (m.status === 'conditional' ? 'Conditional' : 'Pending review') + '</span>';
+      return '<div class="flex items-center justify-between gap-2 p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">' +
+        '<div class="min-w-0"><span class="text-xs font-bold text-slate-900 dark:text-white block truncate">' + esc(m.name) + '</span>' +
+        '<span class="text-[10px] sm:text-[9px] text-indigo-600 dark:text-indigo-400 font-semibold uppercase">' + esc(m.rel) + '</span></div>' +
+        '<div class="text-right flex-none">' + right + '</div></div>';
+    }).join('');
+  }
 
-  /* ---------- new guest application ---------- */
-  $('new-guest-form').addEventListener('submit', async function (e) {
-    e.preventDefault();
-    if (busy) return;
+  /* ---------- licence page ---------- */
+  function submitLicence() {
     clearErrors();
-    var btn = $('ng-submit');
-    busy = true; btn.disabled = true; btn.textContent = 'Submitting, please wait...';
-    try {
-      var res = await fetch(base + '/apply', {
-        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          ref: pendingRef,
-          social: $('ng-social').value.trim(),
-          residence: $('ng-residence').value.trim(),
-          community: $('ng-community').value.trim(),
-          verifier_fname: $('ng-verifier-fname').value.trim(),
-          verifier_lname: $('ng-verifier-lname').value.trim(),
-          accompanying: $('ng-accompanying').value.trim(),
-          website: $('ng-website').value || ''
-        })
-      });
-      var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) { handleHttpError(res, data, 'ng-error'); return; }
-      if (data.result === 'received') { pendingRef = null; show('result-pending-wait'); }
-      else showError('ng-error', 'Unexpected response. Please try again.');
-    } catch (err) {
-      showError('ng-error', 'Could not reach the server. Check your connection and try again.');
-    } finally {
-      busy = false; btn.disabled = false; btn.textContent = 'Submit Application for Review';
-    }
+    if (!licH.front || !licH.back) { showError('lic-error', "Please add the front and back of your driver's licence."); return; }
+    lastScreen = 'licence';
+    var fd = new FormData(), files = [['licence_front', licH.front], ['licence_back', licH.back]];
+    fd.append('ref', curRef);
+    $('lic-btn-text').textContent = 'Uploading, please wait...';
+    attachFiles(fd, files).then(function () { return post('/licence', { body: fd }, 'lic-error'); }).then(function () { $('lic-btn-text').textContent = 'Continue'; });
+  }
+
+  /* ---------- more information page ---------- */
+  $('more-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    clearErrors();
+    if (!$('ng-residence').value.trim()) { showError('more-error', 'Please enter your place of residence.'); $('ng-residence').focus(); return; }
+    if (!meH.front || !meH.back) { showError('more-error', "Please add the front and back of your driver's licence."); return; }
+    var perr = validatePeople();
+    if (perr) { showError('more-error', perr); return; }
+    lastScreen = 'more';
+    var fd = new FormData(), files = [['licence_front', meH.front], ['licence_back', meH.back]];
+    fd.append('ref', curRef);
+    fd.append('social', $('ng-social').value.trim());
+    fd.append('residence', $('ng-residence').value.trim());
+    fd.append('community', $('ng-community').value.trim());
+    fd.append('verifier_fname', $('ng-verifier-fname').value.trim());
+    fd.append('verifier_lname', $('ng-verifier-lname').value.trim());
+    fd.append('accompanying', $('ng-accompanying').value.trim());
+    fd.append('website', $('ng-website').value || '');
+    appendPeople(fd, files);
+    $('more-btn').textContent = 'Submitting, please wait...';
+    attachFiles(fd, files).then(function () { return post('/apply', { body: fd }, 'more-error'); }).then(function () { $('more-btn').textContent = 'Submit Application for Review'; });
   });
+
+  /* ---------- add family (approved guests) ---------- */
+  function submitFamily() {
+    clearErrors();
+    if (!people.length) { showError('family-error', 'Add at least one person.'); return; }
+    var perr = validatePeople();
+    if (perr) { showError('family-error', perr); return; }
+    lastScreen = 'family';
+    var fd = new FormData(), files = [];
+    fd.append('ref', famRef);
+    appendPeople(fd, files);
+    $('family-btn-text').textContent = 'Submitting, please wait...';
+    attachFiles(fd, files).then(function () { return post('/family', { body: fd }, 'family-error'); }).then(function () { $('family-btn-text').textContent = 'Submit for review'; });
+  }
 
   /* ---------- reset ---------- */
   function resetForm() {
-    family = []; primary = null; licence = { front: null, back: null }; pendingRef = null;
-    $('checkin-form').reset();
-    $('new-guest-form').reset();
-    setDlLabel('front', null); setDlLabel('back', null);
+    people = []; curRef = null; famRef = null; lastScreen = '';
+    licH = { front: null, back: null, tf: '', tb: '' }; meH = { front: null, back: null, tf: '', tb: '' };
+    $('checkin-form').reset(); $('more-form').reset();
     $('email-fix-hint').classList.add('hidden');
-    clearErrors();
+    clearErrors(); syncContinue();
     show('step-1-form');
   }
 
@@ -287,16 +366,21 @@
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-act]');
     if (!b) return;
+    var i = +b.getAttribute('data-i');
     switch (b.getAttribute('data-act')) {
       case 'open-terms': toggleTerms(true); break;
       case 'close-terms': toggleTerms(false); break;
-      case 'add-family': family.push({ fname: '', lname: '', rel: 'Kid' }); renderFamilyRows(true); break;
-      case 'rm-family': family.splice(+b.getAttribute('data-i'), 1); renderFamilyRows(); break;
-      case 'back': clearErrors(); show('step-1-form'); break;
-      case 'verify': runLookup(); break;
+      case 'add-person': addPerson(); break;
+      case 'rm-person': people.splice(i, 1); renderAllPeople(); break;
+      case 'toggle-lic': if (people[i]) { people[i].open = !people[i].open; renderAllPeople(); } break;
+      case 'submit-licence': submitLicence(); break;
+      case 'submit-family': submitFamily(); break;
+      case 'goto-family': clearErrors(); people = []; show('step-family'); addPerson(); break;
+      case 'goto-approved': clearErrors(); show('result-approved'); break;
       case 'reset': resetForm(); break;
     }
   });
 
+  syncContinue();
   icons();
 })();

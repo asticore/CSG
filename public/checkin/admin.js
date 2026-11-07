@@ -43,9 +43,17 @@
     '<div id="admin-panel-attendees" class="card"><table>' +
       '<thead><tr><th>Code</th><th>Guest</th><th>Relationship / group</th><th>Contact</th><th>ID photos</th><th>Status</th><th></th></tr></thead>' +
       '<tbody id="admin-table-body"></tbody></table></div>' +
-    '<div id="admin-panel-movements" class="card" hidden><div id="admin-movements-scroll" class="ck-scroll"><table>' +
-      '<thead><tr><th>Time</th><th>Code</th><th>Guest</th><th>Action</th><th>Status result</th><th>Operator</th></tr></thead>' +
-      '<tbody id="admin-movements-table-body"></tbody></table></div></div>' +
+    '<div id="admin-panel-movements" hidden>' +
+      '<div class="ck-filters">' +
+        '<div class="ck-search">' + ico('search') + '<input type="text" id="mv-search" aria-label="Search movements" placeholder="Search name, code, detail..." autocomplete="off"></div>' +
+        '<select id="mv-action" aria-label="Filter by action"><option value="">All actions</option></select>' +
+        '<input type="date" id="mv-from" aria-label="From date"><input type="date" id="mv-to" aria-label="To date">' +
+        '<button type="button" class="b" id="mv-clear">Clear</button>' +
+        '<span class="sp"></span><span id="mv-count" class="mut small"></span>' +
+      '</div>' +
+      '<div class="card"><div id="admin-movements-scroll" class="ck-scroll"><table>' +
+      '<thead><tr><th>Time</th><th>Code</th><th>Guest</th><th>Action</th><th>Details</th><th>Status result</th><th>Operator</th></tr></thead>' +
+      '<tbody id="admin-movements-table-body"></tbody></table></div></div></div>' +
     '<div id="admin-panel-links" hidden>' +
       '<div class="card pad" style="margin-bottom:14px">' +
         '<h3 style="margin:0">Create a guest form link</h3>' +
@@ -107,7 +115,7 @@
   /* ---------- shared helpers ---------- */
   var TAG_OK = 'g', TAG_WARN = 'w', TAG_BAD = 'r';
   var STATUS_OPTS = [['approved', '✓ Safe / Approved'], ['conditional', '? Conditional'], ['rejected', '✕ Flagged / Denied'], ['pending_review', '⏱ Pending review']];
-  function actionTag(a) { return a === 'CHECK IN' ? TAG_OK : a === 'DENIED' ? TAG_BAD : TAG_WARN; }
+  function actionTag(a) { return a === 'CHECK IN' ? TAG_OK : a === 'CHECK OUT' ? TAG_WARN : a === 'DENIED' ? TAG_BAD : ''; }
   function setHidden(el, h) { if (el) el.hidden = !!h; }
   function utc(ts) { var d = new Date(String(ts || '').replace(' ', 'T') + 'Z'); return isNaN(d) ? null : d; }
   function localDT(ts) { var d = utc(ts); return d ? d.toLocaleString() : String(ts || ''); }
@@ -162,7 +170,7 @@
     sel.setAttribute('data-st', status);
     var linked = state.rows.filter(function (r) { return r.parent_id === id; }).length;
     var fam = false;
-    if (linked > 0) fam = confirm('Also apply to ' + linked + ' linked family member' + (linked === 1 ? '' : 's') + '?');
+    if (linked > 0 && status !== 'approved') fam = confirm('Also apply to ' + linked + ' linked family member' + (linked === 1 ? '' : 's') + '?');
     sel.blur();
     try { await api('PATCH', '/api/checkin/guests/' + encodeURIComponent(id), { status: status, family: fam }); }
     catch (e) { if (e.message !== 'Signed out') alert('Could not update status: ' + e.message); }
@@ -174,13 +182,15 @@
     keepScroll(function () {
       $('admin-movements-table-body').innerHTML = state.movements.map(function (m) {
         return '<tr><td class="small mut">' + esc(localDT(m.timestamp)) + '</td>' +
-          '<td><span class="ck-tok">#' + esc(m.token) + '</span></td>' +
+          '<td>' + (m.token ? '<span class="ck-tok">#' + esc(m.token) + '</span>' : '<span class="mut">\u2014</span>') + '</td>' +
           '<td><b>' + esc(m.guest_name) + '</b></td>' +
-          '<td><span class="tag ' + actionTag(m.action) + '">' + esc(m.action) + '</span></td>' +
+          '<td><span class="tag ' + actionTag(m.action) + '"' + (actionTag(m.action) ? '' : ' style="background:rgba(59,130,246,.15);color:#2563eb"') + '>' + esc(m.action) + '</span></td>' +
+          '<td class="small">' + esc(m.detail || '') + '</td>' +
           '<td class="small">' + esc(m.status_at_time) + '</td>' +
           '<td class="small">' + esc(m.operator_name || '--') + '</td></tr>';
-      }).join('') || '<tr><td colspan="6" class="ck-empty">No gate movements yet.</td></tr>';
+      }).join('') || '<tr><td colspan="7" class="ck-empty">No movements match.</td></tr>';
     });
+    $('mv-count').textContent = state.movements.length + ' result' + (state.movements.length === 1 ? '' : 's');
   }
 
   /* ---------- links ---------- */
@@ -232,8 +242,19 @@
       if (force || (!editing() && !isModalOpen())) { sig.rows = s; renderAttendees(); }
     }
   }
+  function fillActions(list) {
+    var sel = $('mv-action'), key = list.join('|');
+    if (sel.getAttribute('data-k') === key) return;
+    var cur = sel.value;
+    sel.innerHTML = '<option value="">All actions</option>' + list.map(function (a) { return '<option value="' + esc(a) + '">' + esc(a) + '</option>'; }).join('');
+    sel.value = cur; sel.setAttribute('data-k', key);
+  }
+  var mvTimer = null;
+  function mvChanged(now) { clearTimeout(mvTimer); mvTimer = setTimeout(function () { loadMovements(true).catch(function () {}); }, now ? 0 : 300); }
   async function loadMovements(force) {
-    var j = await api('GET', '/api/checkin/movements');
+    var qs = new URLSearchParams({ q: $('mv-search').value.trim(), action: $('mv-action').value, from: $('mv-from').value, to: $('mv-to').value });
+    var j = await api('GET', '/api/checkin/movements?' + qs.toString());
+    fillActions(j.actions || []);
     var s = JSON.stringify(j.rows);
     state.movements = j.rows || [];
     if (force || s !== sig.movements) {
@@ -314,7 +335,7 @@
 
     var fc = $('modal-det-family');
     fc.innerHTML = (j.family && j.family.length) ? j.family.map(function (f) {
-      return '<div class="ck-fam"><span>' + esc(f.first_name) + ' ' + esc(f.last_name) + ' <span class="mut">(' + esc(f.family_rel || 'Relative') + ')</span></span><span class="ck-tok">#' + esc(f.token) + '</span></div>';
+      return '<div class="ck-fam"><span>' + esc(f.first_name) + ' ' + esc(f.last_name) + ' <span class="mut">(' + esc(f.family_rel || 'Relative') + (f.age != null && f.age !== '' ? ', age ' + esc(f.age) : '') + ')</span></span><span class="ck-tok">#' + esc(f.token) + '</span></div>';
     }).join('') : '<span class="small mut">No family members attached</span>';
 
     var gid = g.id || id;
@@ -485,6 +506,9 @@
     listen(root, 'click', onClick);
     listen(root, 'change', onChange);
     listen($('admin-search-input'), 'input', renderAttendees);
+    listen($('mv-search'), 'input', function () { mvChanged(false); });
+    ['mv-action', 'mv-from', 'mv-to'].forEach(function (id) { listen($(id), 'change', function () { mvChanged(true); }); });
+    listen($('mv-clear'), 'click', function () { $('mv-search').value = ''; $('mv-action').value = ''; $('mv-from').value = ''; $('mv-to').value = ''; mvChanged(true); });
     listen($('modal-guest-details'), 'click', onBackdrop);
     listen($('photo-zoom'), 'click', function () { setHidden($('photo-zoom'), true); });
     listen(document, 'keydown', onKey);
@@ -494,7 +518,7 @@
     });
   }
   function unmount() {
-    clearInterval(timer); timer = null;
+    clearInterval(timer); timer = null; clearTimeout(mvTimer);
     bound.forEach(function (x) { x[0].removeEventListener(x[1], x[2]); });
     bound = [];
     document.body.style.overflow = '';

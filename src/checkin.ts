@@ -68,105 +68,222 @@ publicForm.use('/:slug/*', async (c, next) => {
   await next();
 });
 
-// Step 1 + family: identity, ID photo, consent, family list. Returns the outcome for this person.
+type Pending = { fname: string; lname: string; email: string; phone: string; pd: string; guestId?: string; mode: 'licence' | 'apply' | 'review' | 'family' };
+
+/** Form actions go into the same movements log as check-ins (non-check-in action types). */
+const logForm = (env: Env, guestId: string, token: string, name: string, action: string, status: string, detail: string) =>
+  env.DB.prepare('INSERT INTO gate_logs (guest_id, token, guest_name, action, status_at_time, operator_name, detail) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(guestId, token, name, action, status, 'Guest form', detail).run();
+
+async function newRef(env: Env, slug: string, p: Pending) {
+  const ref = randomSlug(32);
+  await env.DB.prepare('INSERT INTO checkin_pending (ref, link_slug, data, expires_at) VALUES (?, ?, ?, ?)').bind(ref, slug, JSON.stringify(p), Date.now() + 60 * 60_000).run();
+  return ref;
+}
+async function takeRef(env: Env, slug: string, ref: string, modes: Pending['mode'][]): Promise<Pending | null> {
+  const r = await env.DB.prepare('SELECT data FROM checkin_pending WHERE ref = ? AND link_slug = ? AND expires_at > ?').bind(str(ref, 40), slug, Date.now()).first<{ data: string }>();
+  if (!r) return null;
+  const p = JSON.parse(r.data) as Pending;
+  return modes.includes(p.mode) ? p : null;
+}
+const dropRef = (env: Env, ref: string) => env.DB.prepare('DELETE FROM checkin_pending WHERE ref = ?').bind(ref).run();
+
+type Photos = { front: { bytes: ArrayBuffer; kind: { ext: string; type: string } }; back: { bytes: ArrayBuffer; kind: { ext: string; type: string } } };
+
+/** Checks both licence photos in a form WITHOUT storing anything; returns the photos or an error message. */
+async function readLicence(f: FormData, prefix: string, who: string): Promise<Photos | string> {
+  const out: any = {};
+  for (const side of ['front', 'back'] as const) {
+    const file = f.get(`${prefix}_${side}`);
+    if (!(file instanceof File) || !file.size) return `Please add a photo of the ${side} of ${who} driver's licence.`;
+    if (file.size > MAX_LICENCE) return `The ${side} photo for ${who} licence is too large (8 MB maximum).`;
+    const bytes = await file.arrayBuffer();
+    const kind = imageType(new Uint8Array(bytes));
+    if (!kind) return `The ${side} of ${who} licence must be a photo (JPEG, PNG, WebP or HEIC).`;
+    out[side] = { bytes, kind };
+  }
+  return out as Photos;
+}
+async function putLicence(env: Env, p: Photos): Promise<{ front: string; back: string }> {
+  const keys = { front: '', back: '' };
+  for (const side of ['front', 'back'] as const) {
+    keys[side] = `checkin/licence/${newId()}-${side}.${p[side].kind.ext}`;
+    await env.FILES.put(keys[side], p[side].bytes, { httpMetadata: { contentType: p[side].kind.type } });
+  }
+  return keys;
+}
+
+type FamilyIn = { fname: string; lname: string; rel: string; age: number | null; needsLicence: boolean };
+
+/** Family list from the more-information / add-family pages. Adults (and children 18+) need their own licence. */
+function parseFamily(f: FormData): FamilyIn[] | string {
+  let raw: any;
+  try { raw = JSON.parse(String(f.get('family') || '[]')); } catch { return 'Invalid family list.'; }
+  if (!Array.isArray(raw) || raw.length > 12) return 'Up to 12 family members per submission.';
+  const out: FamilyIn[] = [];
+  for (const m of raw) {
+    const fname = name(m?.fname), lname = name(m?.lname);
+    if (!fname || !lname) return 'Each person needs a first and last name.';
+    const rel = RELS.includes(m?.rel) ? m.rel : 'Relative';
+    const age = m?.age === '' || m?.age == null ? null : Number(m.age);
+    if (rel === 'Kid' && (age === null || !Number.isInteger(age) || age < 0 || age > 30)) return `Enter the age of ${fname}.`;
+    out.push({ fname, lname, rel, age: rel === 'Kid' ? age : null, needsLicence: rel !== 'Kid' || (age ?? 0) >= 18 });
+  }
+  return out;
+}
+
+/** Validates the whole family (names, ages, every required licence) before anything is written. */
+async function readFamily(f: FormData): Promise<{ fam: FamilyIn[]; photos: (Photos | null)[] } | string> {
+  const fam = parseFamily(f);
+  if (typeof fam === 'string') return fam;
+  const photos: (Photos | null)[] = [];
+  for (let i = 0; i < fam.length; i++) {
+    if (!fam[i].needsLicence) { photos.push(null); continue; }
+    const ph = await readLicence(f, `family_${i}`, `${fam[i].fname}'s`);
+    if (typeof ph === 'string') return ph;
+    photos.push(ph);
+  }
+  return { fam, photos };
+}
+
+/** Stores validated family members (always pending review, never inheriting an approval) with their licences. */
+async function addFamily(env: Env, v: { fam: FamilyIn[]; photos: (Photos | null)[] }, slug: string, parent: { id: string; email: string; phone: string; pd: string }) {
+  const now = new Date().toISOString();
+  for (let i = 0; i < v.fam.length; i++) {
+    const m = v.fam[i];
+    const keys = v.photos[i] ? await putLicence(env, v.photos[i]!) : null;
+    const ex = await env.DB.prepare('SELECT id, license_r2_key, license_back_r2_key FROM guests WHERE parent_id = ? AND lower(first_name) = ? AND lower(last_name) = ?').bind(parent.id, m.fname.toLowerCase(), m.lname.toLowerCase()).first<any>();
+    if (ex) {
+      if (keys) {
+        await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, age = ?, updated_at = datetime('now') WHERE id = ?`).bind(keys.front, keys.back, m.age, ex.id).run();
+        const old = [ex.license_r2_key, ex.license_back_r2_key].filter(Boolean);
+        if (old.length) await env.FILES.delete(old);
+      }
+      continue;
+    }
+    const g = await insertGuest(env, { first_name: m.fname, last_name: m.lname, email: parent.email, phone: parent.phone, phone_digits: parent.pd, status: 'pending_review', is_primary: 0, parent_id: parent.id, family_rel: m.rel, age: m.age, license_r2_key: keys?.front ?? null, license_back_r2_key: keys?.back ?? null, source: 'family', link_slug: slug, terms_accepted_at: now });
+    await logForm(env, g.id, g.token, `${m.fname} ${m.lname}`, 'FAMILY ADDED', 'pending_review', `${m.rel}${m.age !== null ? ', age ' + m.age : ''}`);
+  }
+}
+
+/** What the guest sees once identity and licence are settled. Rejected is never shown: it asks for more information. */
+async function outcome(env: Env, slug: string, g: Guest, p: Pending) {
+  if (g.status === 'rejected') return { result: 'more_info', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'review' }) };
+  if (g.status === 'conditional') return { result: 'conditional', name: `${g.first_name} ${g.last_name}` };
+  if (g.status === 'pending_review') return { result: 'pending' };
+  const fam = (await env.DB.prepare('SELECT first_name, last_name, token, family_rel, status FROM guests WHERE parent_id = ? ORDER BY created_at').bind(g.id).all<any>()).results;
+  const members = [{ name: `${g.first_name} ${g.last_name}`, token: g.token, rel: 'Primary', status: 'approved' }]
+    .concat(fam.map((r) => ({ name: `${r.first_name} ${r.last_name}`, token: r.status === 'approved' ? r.token : '', rel: r.family_rel || 'Relative', status: r.status })));
+  return { result: 'approved', members, ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'family' }) };
+}
+
+// Page 1: identity + mandatory consent. No photos here.
 publicForm.post('/:slug/lookup', async (c) => {
   const env = c.env, ip = clientIp(c), slug = c.req.param('slug');
   if (await throttled(env, `pub:${ip}`, 12, 600)) return c.json({ error: 'Too many attempts from this device. Please wait 10 minutes.' }, 429);
-  let f: FormData;
-  try { f = await c.req.formData(); } catch { return c.json({ error: 'Invalid form.' }, 400); }
-  if (str(f.get('website'), 100)) return c.json({ error: 'Invalid form.' }, 400); // honeypot
-
-  const fname = name(f.get('fname')), lname = name(f.get('lname'));
-  const email = str(f.get('email'), 254).toLowerCase(), phone = str(f.get('phone'), 30), pd = digits(phone);
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || str(b.website, 100)) return c.json({ error: 'Invalid form.' }, 400); // honeypot
+  const fname = name(b.fname), lname = name(b.lname);
+  const email = str(b.email, 254).toLowerCase(), phone = str(b.phone, 30), pd = digits(phone);
   if (!fname || !lname) return c.json({ error: 'Enter your first and last name.' }, 400);
   if (!isEmail(email)) return c.json({ error: 'Enter a valid email address.' }, 400);
   if (pd.length < 8 || pd.length > 15) return c.json({ error: 'Enter a valid phone number.' }, 400);
-  if (f.get('terms') !== '1' || f.get('truth') !== '1') return c.json({ error: 'Please accept the Conditions of Entry and confirm your details are accurate.' }, 400);
-
-  let family: { fname: string; lname: string; rel: string }[] = [];
-  try {
-    const raw = JSON.parse(String(f.get('family') || '[]'));
-    if (!Array.isArray(raw) || raw.length > 12) return c.json({ error: 'Up to 12 family members per submission.' }, 400);
-    family = raw.map((m: any) => ({ fname: name(m?.fname), lname: name(m?.lname), rel: RELS.includes(m?.rel) ? m.rel : 'Relative' })).filter((m) => m.fname && m.lname);
-  } catch { return c.json({ error: 'Invalid family list.' }, 400); }
-
-  // Driver's licence: front AND back photos are required.
-  const keys: Record<'front' | 'back', string> = { front: '', back: '' };
-  const types: Record<'front' | 'back', string> = { front: '', back: '' };
-  for (const side of ['front', 'back'] as const) {
-    const file = f.get(`licence_${side}`);
-    if (!(file instanceof File) || !file.size) return c.json({ error: `Please add a photo of the ${side} of your driver's licence.` }, 400);
-    if (file.size > MAX_LICENCE) return c.json({ error: `The ${side} photo is too large (8 MB maximum).` }, 400);
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const kind = imageType(bytes);
-    if (!kind) return c.json({ error: `The ${side} of the licence must be a photo (JPEG, PNG, WebP or HEIC).` }, 400);
-    keys[side] = `checkin/licence/${newId()}-${side}.${kind.ext}`;
-    types[side] = kind.type;
-  }
-  // Store only after both files validated.
-  for (const side of ['front', 'back'] as const) {
-    const file = f.get(`licence_${side}`) as File;
-    await env.FILES.put(keys[side], await file.arrayBuffer(), { httpMetadata: { contentType: types[side] } });
-  }
-
-  // Strict match: first AND last name, plus the same email or phone.
-  const match = await env.DB.prepare(
-    `SELECT * FROM guests WHERE lower(first_name) = ? AND lower(last_name) = ? AND (email = ? OR (phone_digits != '' AND phone_digits = ?)) ORDER BY is_primary DESC, created_at LIMIT 1`,
-  ).bind(fname.toLowerCase(), lname.toLowerCase(), email, pd).first<Guest>();
+  if (b.terms !== true || b.truth !== true) return c.json({ error: 'You must accept the Conditions of Entry and confirm your details are accurate.' }, 400);
   await env.DB.prepare('UPDATE checkin_links SET submissions = submissions + 1 WHERE slug = ?').bind(slug).run();
 
-  if (!match) {
-    const ref = randomSlug(32);
-    await env.DB.prepare('INSERT INTO checkin_pending (ref, link_slug, data, license_r2_key, license_back_r2_key, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(ref, slug, JSON.stringify({ fname, lname, email, phone, pd, family }), keys.front, keys.back, Date.now() + 45 * 60_000).run();
-    return c.json({ result: 'not_found', ref });
+  // Strict match: first AND last name, plus the same email or phone.
+  const g = await env.DB.prepare(
+    `SELECT * FROM guests WHERE lower(first_name) = ? AND lower(last_name) = ? AND (email = ? OR (phone_digits != '' AND phone_digits = ?)) ORDER BY is_primary DESC, created_at LIMIT 1`,
+  ).bind(fname.toLowerCase(), lname.toLowerCase(), email, pd).first<Guest & { license_back_r2_key: string | null }>();
+  const p: Pending = { fname, lname, email, phone, pd, mode: 'apply' };
+  const consent = `Conditions of Entry accepted; details confirmed accurate (${email})`;
+  if (!g) {
+    await logForm(env, '', '', `${fname} ${lname}`, 'FORM SUBMITTED', 'not found', consent);
+    return c.json({ result: 'more_info', ref: await newRef(env, slug, p) });
   }
-
-  // Known guest: keep the newest ID photo, record consent.
-  const old = [match.license_r2_key, (match as any).license_back_r2_key].filter(Boolean) as string[];
-  await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, terms_accepted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(keys.front, keys.back, match.id).run();
-  if (old.length) await env.FILES.delete(old);
-
-  // Family members: reuse an existing linked person with the same name, otherwise create one with the primary's status.
-  const members = [{ name: `${match.first_name} ${match.last_name}`, token: match.token, rel: 'Primary' }];
-  for (const m of family) {
-    const ex = await env.DB.prepare('SELECT token FROM guests WHERE parent_id = ? AND lower(first_name) = ? AND lower(last_name) = ?').bind(match.id, m.fname.toLowerCase(), m.lname.toLowerCase()).first<{ token: string }>();
-    const token = ex ? ex.token : (await insertGuest(env, { first_name: m.fname, last_name: m.lname, email, phone, phone_digits: pd, status: match.status, is_primary: 0, parent_id: match.id, family_rel: m.rel, source: 'family', link_slug: slug, terms_accepted_at: new Date().toISOString() })).token;
-    members.push({ name: `${m.fname} ${m.lname}`, token, rel: m.rel });
-  }
-  // Also show family linked earlier.
-  const linked = await env.DB.prepare('SELECT first_name, last_name, token, family_rel FROM guests WHERE parent_id = ? ORDER BY created_at').bind(match.id).all<{ first_name: string; last_name: string; token: string; family_rel: string }>();
-  for (const r of linked.results) if (!members.some((x) => x.token === r.token)) members.push({ name: `${r.first_name} ${r.last_name}`, token: r.token, rel: r.family_rel || 'Relative' });
-
-  if (match.status === 'approved') return c.json({ result: 'approved', members });
-  if (match.status === 'conditional') return c.json({ result: 'conditional', name: `${match.first_name} ${match.last_name}` });
-  if (match.status === 'rejected') return c.json({ result: 'rejected' });
-  return c.json({ result: 'pending' });
+  await env.DB.prepare(`UPDATE guests SET terms_accepted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(g.id).run();
+  await logForm(env, g.id, g.token, `${g.first_name} ${g.last_name}`, 'FORM SUBMITTED', g.status, consent);
+  if (!g.license_r2_key || !g.license_back_r2_key) return c.json({ result: 'need_licence', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'licence' }) });
+  return c.json(await outcome(env, slug, g, p));
 });
 
-// Not found: the applicant adds review details. Ties to the earlier step through the short-lived ref.
+// Matched person with no licence on file: front + back on their own page before any result.
+publicForm.post('/:slug/licence', async (c) => {
+  const env = c.env, slug = c.req.param('slug');
+  if (await throttled(env, `public:${clientIp(c)}`, 12, 600)) return c.json({ error: 'Too many attempts from this device. Please wait 10 minutes.' }, 429);
+  let f: FormData;
+  try { f = await c.req.formData(); } catch { return c.json({ error: 'Invalid form.' }, 400); }
+  const ref = str(f.get('ref'), 40);
+  const p = await takeRef(env, slug, ref, ['licence']);
+  if (!p) return c.json({ error: 'This step has timed out. Please start again.' }, 400);
+  const ph = await readLicence(f, 'licence', 'your');
+  if (typeof ph === 'string') return c.json({ error: ph }, 400);
+  const keys = await putLicence(env, ph);
+  const g = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<Guest & { license_back_r2_key: string | null }>();
+  if (!g) return c.json({ error: 'Please start again.' }, 400);
+  const old = [g.license_r2_key, g.license_back_r2_key].filter(Boolean) as string[];
+  await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, updated_at = datetime('now') WHERE id = ?`).bind(keys.front, keys.back, g.id).run();
+  if (old.length) await env.FILES.delete(old);
+  await dropRef(env, ref);
+  await logForm(env, g.id, g.token, `${g.first_name} ${g.last_name}`, 'LICENCE UPLOADED', g.status, 'Front and back');
+  return c.json(await outcome(env, slug, g, p));
+});
+
+// More-information page: new applicants, and flagged people (who are asked for more instead of being told).
 publicForm.post('/:slug/apply', async (c) => {
   const env = c.env, ip = clientIp(c), slug = c.req.param('slug');
   if (await throttled(env, `pubapply:${ip}`, 6, 600)) return c.json({ error: 'Too many attempts from this device. Please wait 10 minutes.' }, 429);
-  const b: any = await c.req.json().catch(() => null);
-  if (!b || str(b.website, 100)) return c.json({ error: 'Invalid form.' }, 400);
-  const ref = str(b.ref, 40);
-  const p = await env.DB.prepare('SELECT * FROM checkin_pending WHERE ref = ? AND link_slug = ? AND expires_at > ?').bind(ref, slug, Date.now()).first<{ data: string; license_r2_key: string; license_back_r2_key: string | null }>();
+  let f: FormData;
+  try { f = await c.req.formData(); } catch { return c.json({ error: 'Invalid form.' }, 400); }
+  if (str(f.get('website'), 100)) return c.json({ error: 'Invalid form.' }, 400);
+  const ref = str(f.get('ref'), 40);
+  const p = await takeRef(env, slug, ref, ['apply', 'review']);
   if (!p) return c.json({ error: 'This application has timed out. Please start again.' }, 400);
-  const residence = str(b.residence, 120);
+  const residence = str(f.get('residence'), 120);
   if (!residence) return c.json({ error: 'Please enter your place of residence.' }, 400);
-  const d = JSON.parse(p.data);
-  const now = new Date().toISOString();
-  const primary = await insertGuest(env, {
-    first_name: d.fname, last_name: d.lname, email: d.email, phone: d.phone, phone_digits: d.pd, status: 'pending_review', is_primary: 1,
-    social_handle: str(b.social, 80), residence, community: str(b.community, 120), verifier_first_name: name(b.verifier_fname), verifier_last_name: name(b.verifier_lname),
-    accompanying: str(b.accompanying, 500), license_r2_key: p.license_r2_key, license_back_r2_key: p.license_back_r2_key, source: 'form', link_slug: slug, terms_accepted_at: now,
-  });
-  for (const m of d.family || []) {
-    await insertGuest(env, { first_name: m.fname, last_name: m.lname, email: d.email, phone: d.phone, phone_digits: d.pd, status: 'pending_review', is_primary: 0, parent_id: primary.id, family_rel: m.rel, source: 'family', link_slug: slug, terms_accepted_at: now });
+  // Validate every file (applicant + family) before writing anything, so a bad photo leaves no half-saved application.
+  const own = await readLicence(f, 'licence', 'your');
+  if (typeof own === 'string') return c.json({ error: own }, 400);
+  const fv = await readFamily(f);
+  if (typeof fv === 'string') return c.json({ error: fv }, 400);
+  const keys = await putLicence(env, own);
+  const info = {
+    social_handle: str(f.get('social'), 80), residence, community: str(f.get('community'), 120),
+    verifier_first_name: name(f.get('verifier_fname')), verifier_last_name: name(f.get('verifier_lname')), accompanying: str(f.get('accompanying'), 500),
+  };
+  let gid: string, token: string, status: string;
+  if (p.mode === 'review' && p.guestId) {
+    // Flagged person: keep their status, attach the new information and photos for staff to review.
+    const g = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<any>();
+    if (!g) return c.json({ error: 'Please start again.' }, 400);
+    const old = [g.license_r2_key, g.license_back_r2_key].filter(Boolean);
+    await env.DB.prepare(`UPDATE guests SET social_handle = ?, residence = ?, community = ?, verifier_first_name = ?, verifier_last_name = ?, accompanying = ?, license_r2_key = ?, license_back_r2_key = ?, updated_at = datetime('now') WHERE id = ?`)
+      .bind(info.social_handle, info.residence, info.community, info.verifier_first_name, info.verifier_last_name, info.accompanying, keys.front, keys.back, g.id).run();
+    if (old.length) await env.FILES.delete(old);
+    await env.DB.prepare('INSERT INTO guest_notes (guest_id, author_name, body) VALUES (?, ?, ?)').bind(g.id, 'Guest form', 'More information submitted by the guest (status unchanged).').run();
+    gid = g.id; token = g.token; status = g.status;
+  } else {
+    const g = await insertGuest(env, { first_name: p.fname, last_name: p.lname, email: p.email, phone: p.phone, phone_digits: p.pd, status: 'pending_review', is_primary: 1, ...info, license_r2_key: keys.front, license_back_r2_key: keys.back, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
+    gid = g.id; token = g.token; status = 'pending_review';
   }
-  await env.DB.prepare('DELETE FROM checkin_pending WHERE ref = ?').bind(ref).run();
-  await audit(env, `${d.email}`, 'checkin.apply', `${d.fname} ${d.lname}`, ip);
+  await dropRef(env, ref);
+  await addFamily(env, fv, slug, { id: gid, email: p.email, phone: p.phone, pd: p.pd });
+  await logForm(env, gid, token, `${p.fname} ${p.lname}`, 'MORE INFO SUBMITTED', status, `Licence front+back${fv.fam.length ? `; ${fv.fam.length} family member(s)` : ''}`);
+  return c.json({ result: 'received' });
+});
+
+// Approved guests can add family members later; they are pending review until staff approve each one.
+publicForm.post('/:slug/family', async (c) => {
+  const env = c.env, slug = c.req.param('slug');
+  if (await throttled(env, `pubapply:${clientIp(c)}`, 6, 600)) return c.json({ error: 'Too many attempts from this device. Please wait 10 minutes.' }, 429);
+  let f: FormData;
+  try { f = await c.req.formData(); } catch { return c.json({ error: 'Invalid form.' }, 400); }
+  const ref = str(f.get('ref'), 40);
+  const p = await takeRef(env, slug, ref, ['family']);
+  if (!p?.guestId) return c.json({ error: 'This step has timed out. Please start again.' }, 400);
+  const fv = await readFamily(f);
+  if (typeof fv === 'string') return c.json({ error: fv }, 400);
+  await dropRef(env, ref);
+  await addFamily(env, fv, slug, { id: p.guestId, email: p.email, phone: p.phone, pd: p.pd });
   return c.json({ result: 'received' });
 });
 
@@ -213,7 +330,7 @@ async function gateStats(env: Env) {
   return r || { inside: 0, totalIn: 0, totalOut: 0 };
 }
 const recent = async (env: Env, limit: number) =>
-  (await env.DB.prepare('SELECT id, timestamp, token, guest_name, action, status_at_time, operator_name FROM gate_logs ORDER BY id DESC LIMIT ?').bind(limit).all()).results;
+  (await env.DB.prepare(`SELECT id, timestamp, token, guest_name, action, status_at_time, operator_name FROM gate_logs WHERE action IN ('CHECK IN', 'CHECK OUT', 'DENIED') ORDER BY id DESC LIMIT ?`).bind(limit).all()).results;
 
 gate.get('/stats', async (c) => c.json(await gateStats(c.env)));
 gate.get('/recent', async (c) => c.json({ rows: await recent(c.env, 5) }));
@@ -323,7 +440,7 @@ checkinAdmin.patch('/guests/:id', async (c) => {
   const g = await c.env.DB.prepare('SELECT first_name, last_name, status FROM guests WHERE id = ?').bind(id).first<any>();
   if (!g) return c.json({ error: 'Not found' }, 404);
   const stmts = [c.env.DB.prepare(`UPDATE guests SET status = ?, updated_at = datetime('now') WHERE id = ?`).bind(b.status, id)];
-  if (b.family === true) stmts.push(c.env.DB.prepare(`UPDATE guests SET status = ?, updated_at = datetime('now') WHERE parent_id = ?`).bind(b.status, id));
+  if (b.family === true && b.status !== 'approved') stmts.push(c.env.DB.prepare(`UPDATE guests SET status = ?, updated_at = datetime('now') WHERE parent_id = ?`).bind(b.status, id));
   await c.env.DB.batch(stmts);
   await audit(c.env, actor(c), 'checkin.status', `${g.first_name} ${g.last_name}: ${g.status} -> ${b.status}${b.family ? ' (+family)' : ''}`, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
@@ -368,7 +485,19 @@ checkinAdmin.post('/import', async (c) => {
   return c.json({ created, skipped });
 });
 
-checkinAdmin.get('/movements', async (c) => c.json({ rows: await recent(c.env, 1000) }));
+// Movements log incl. form actions. Filters: q (name/code/detail), action, from/to (YYYY-MM-DD, UTC).
+checkinAdmin.get('/movements', async (c) => {
+  const where: string[] = [], args: unknown[] = [];
+  const q = str(c.req.query('q'), 80).toLowerCase();
+  if (q) { where.push(`(lower(guest_name) LIKE ? ESCAPE '\\' OR lower(token) LIKE ? ESCAPE '\\' OR lower(coalesce(detail, '')) LIKE ? ESCAPE '\\')`); const like = `%${q.replace(/[%_\\]/g, (m) => '\\' + m)}%`; args.push(like, like, like); }
+  const action = str(c.req.query('action'), 30).toUpperCase();
+  if (action) { where.push('action = ?'); args.push(action); }
+  const from = str(c.req.query('from'), 10), to = str(c.req.query('to'), 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(from)) { where.push('timestamp >= ?'); args.push(from); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to)) { where.push(`timestamp < date(?, '+1 day')`); args.push(to); }
+  const r = await c.env.DB.prepare(`SELECT id, timestamp, token, guest_name, action, status_at_time, operator_name, detail FROM gate_logs ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 2000`).bind(...args).all();
+  return c.json({ rows: r.results, actions: ['CHECK IN', 'CHECK OUT', 'DENIED', 'FORM SUBMITTED', 'LICENCE UPLOADED', 'MORE INFO SUBMITTED', 'FAMILY ADDED'] });
+});
 
 checkinAdmin.get('/links', async (c) => {
   const r = await c.env.DB.prepare(`SELECT slug, label, expires_at, active, submissions, created_at, (active = 1 AND expires_at > datetime('now')) AS live FROM checkin_links ORDER BY created_at DESC`).all();

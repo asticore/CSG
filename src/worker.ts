@@ -183,6 +183,13 @@ const needAdmin = async (c: any, next: any) => {
   c.set('owner', isOwner(c.env, u));
   await next();
 };
+// Like needAdmin's page lookup, but for any role (team pages can be given to non-admin logins).
+const withPages = async (c: any, next: any) => {
+  const u = c.get('user');
+  c.set('pages', await pagesFor(c.env, u));
+  c.set('owner', isOwner(c.env, u));
+  await next();
+};
 const needPage = (key: string) => async (c: any, next: any) => {
   if (!c.get('pages').has(key)) return c.json({ error: 'You do not have access to this page.' }, 403);
   await next();

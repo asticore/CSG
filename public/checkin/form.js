@@ -52,11 +52,13 @@
   /* ---------- licence photos (front + back) ---------- */
   var SIDE_NAME = { front: 'Front', back: 'Back' };
   var EMERALD = ['border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/20'];
+  var IDLE = ['border-slate-300', 'dark:border-slate-700', 'bg-slate-50', 'dark:bg-slate-950'];
   function setDlLabel(side, file) {
     var text = $('dl-' + side + '-text'), label = $('dl-' + side + '-label'), thumb = $('dl-' + side + '-thumb');
     thumb.classList.add('hidden'); thumb.removeAttribute('src');
     if (file) {
       text.textContent = SIDE_NAME[side] + ' attached: ' + file.name;
+      IDLE.forEach(function (c) { label.classList.remove(c); });
       EMERALD.forEach(function (c) { label.classList.add(c); });
       makeThumb(file).then(function (url) {
         if (url && licence[side] === file) { thumb.src = url; thumb.classList.remove('hidden'); }
@@ -64,6 +66,7 @@
     } else {
       text.textContent = 'Take Photo or Select File';
       EMERALD.forEach(function (c) { label.classList.remove(c); });
+      IDLE.forEach(function (c) { label.classList.add(c); });
     }
   }
   // Small data: URL preview (the page CSP does not allow blob: images).

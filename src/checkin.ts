@@ -87,9 +87,11 @@ async function takeRef(env: Env, slug: string, ref: string, modes: Pending['mode
 }
 const dropRef = (env: Env, ref: string) => env.DB.prepare('DELETE FROM checkin_pending WHERE ref = ?').bind(ref).run();
 
-/** Validates both licence photos in a form and stores them; returns keys or an error message. */
-async function storeLicence(env: Env, f: FormData, prefix: string, who: string): Promise<{ front: string; back: string } | string> {
-  const files: Record<string, { bytes: ArrayBuffer; kind: { ext: string; type: string } }> = {};
+type Photos = { front: { bytes: ArrayBuffer; kind: { ext: string; type: string } }; back: { bytes: ArrayBuffer; kind: { ext: string; type: string } } };
+
+/** Checks both licence photos in a form WITHOUT storing anything; returns the photos or an error message. */
+async function readLicence(f: FormData, prefix: string, who: string): Promise<Photos | string> {
+  const out: any = {};
   for (const side of ['front', 'back'] as const) {
     const file = f.get(`${prefix}_${side}`);
     if (!(file instanceof File) || !file.size) return `Please add a photo of the ${side} of ${who} driver's licence.`;
@@ -97,22 +99,27 @@ async function storeLicence(env: Env, f: FormData, prefix: string, who: string):
     const bytes = await file.arrayBuffer();
     const kind = imageType(new Uint8Array(bytes));
     if (!kind) return `The ${side} of ${who} licence must be a photo (JPEG, PNG, WebP or HEIC).`;
-    files[side] = { bytes, kind };
+    out[side] = { bytes, kind };
   }
+  return out as Photos;
+}
+async function putLicence(env: Env, p: Photos): Promise<{ front: string; back: string }> {
   const keys = { front: '', back: '' };
   for (const side of ['front', 'back'] as const) {
-    keys[side] = `checkin/licence/${newId()}-${side}.${files[side].kind.ext}`;
-    await env.FILES.put(keys[side], files[side].bytes, { httpMetadata: { contentType: files[side].kind.type } });
+    keys[side] = `checkin/licence/${newId()}-${side}.${p[side].kind.ext}`;
+    await env.FILES.put(keys[side], p[side].bytes, { httpMetadata: { contentType: p[side].kind.type } });
   }
   return keys;
 }
 
+type FamilyIn = { fname: string; lname: string; rel: string; age: number | null; needsLicence: boolean };
+
 /** Family list from the more-information / add-family pages. Adults (and children 18+) need their own licence. */
-function parseFamily(f: FormData): { fname: string; lname: string; rel: string; age: number | null; needsLicence: boolean }[] | string {
+function parseFamily(f: FormData): FamilyIn[] | string {
   let raw: any;
   try { raw = JSON.parse(String(f.get('family') || '[]')); } catch { return 'Invalid family list.'; }
   if (!Array.isArray(raw) || raw.length > 12) return 'Up to 12 family members per submission.';
-  const out = [];
+  const out: FamilyIn[] = [];
   for (const m of raw) {
     const fname = name(m?.fname), lname = name(m?.lname);
     if (!fname || !lname) return 'Each person needs a first and last name.';
@@ -124,29 +131,38 @@ function parseFamily(f: FormData): { fname: string; lname: string; rel: string; 
   return out;
 }
 
-/** Stores the family members (always pending review, never inheriting an approval) with their licences. */
-async function addFamily(env: Env, f: FormData, slug: string, parent: { id: string; email: string; phone: string; pd: string }): Promise<string | null> {
+/** Validates the whole family (names, ages, every required licence) before anything is written. */
+async function readFamily(f: FormData): Promise<{ fam: FamilyIn[]; photos: (Photos | null)[] } | string> {
   const fam = parseFamily(f);
   if (typeof fam === 'string') return fam;
-  const keys: ({ front: string; back: string } | null)[] = [];
+  const photos: (Photos | null)[] = [];
   for (let i = 0; i < fam.length; i++) {
-    if (!fam[i].needsLicence) { keys.push(null); continue; }
-    const k = await storeLicence(env, f, `family_${i}`, `${fam[i].fname}'s`);
-    if (typeof k === 'string') return k;
-    keys.push(k);
+    if (!fam[i].needsLicence) { photos.push(null); continue; }
+    const ph = await readLicence(f, `family_${i}`, `${fam[i].fname}'s`);
+    if (typeof ph === 'string') return ph;
+    photos.push(ph);
   }
+  return { fam, photos };
+}
+
+/** Stores validated family members (always pending review, never inheriting an approval) with their licences. */
+async function addFamily(env: Env, v: { fam: FamilyIn[]; photos: (Photos | null)[] }, slug: string, parent: { id: string; email: string; phone: string; pd: string }) {
   const now = new Date().toISOString();
-  for (let i = 0; i < fam.length; i++) {
-    const m = fam[i];
-    const ex = await env.DB.prepare('SELECT id FROM guests WHERE parent_id = ? AND lower(first_name) = ? AND lower(last_name) = ?').bind(parent.id, m.fname.toLowerCase(), m.lname.toLowerCase()).first<{ id: string }>();
+  for (let i = 0; i < v.fam.length; i++) {
+    const m = v.fam[i];
+    const keys = v.photos[i] ? await putLicence(env, v.photos[i]!) : null;
+    const ex = await env.DB.prepare('SELECT id, license_r2_key, license_back_r2_key FROM guests WHERE parent_id = ? AND lower(first_name) = ? AND lower(last_name) = ?').bind(parent.id, m.fname.toLowerCase(), m.lname.toLowerCase()).first<any>();
     if (ex) {
-      if (keys[i]) await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, age = ?, updated_at = datetime('now') WHERE id = ?`).bind(keys[i]!.front, keys[i]!.back, m.age, ex.id).run();
+      if (keys) {
+        await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, age = ?, updated_at = datetime('now') WHERE id = ?`).bind(keys.front, keys.back, m.age, ex.id).run();
+        const old = [ex.license_r2_key, ex.license_back_r2_key].filter(Boolean);
+        if (old.length) await env.FILES.delete(old);
+      }
       continue;
     }
-    const g = await insertGuest(env, { first_name: m.fname, last_name: m.lname, email: parent.email, phone: parent.phone, phone_digits: parent.pd, status: 'pending_review', is_primary: 0, parent_id: parent.id, family_rel: m.rel, age: m.age, license_r2_key: keys[i]?.front ?? null, license_back_r2_key: keys[i]?.back ?? null, source: 'family', link_slug: slug, terms_accepted_at: now });
+    const g = await insertGuest(env, { first_name: m.fname, last_name: m.lname, email: parent.email, phone: parent.phone, phone_digits: parent.pd, status: 'pending_review', is_primary: 0, parent_id: parent.id, family_rel: m.rel, age: m.age, license_r2_key: keys?.front ?? null, license_back_r2_key: keys?.back ?? null, source: 'family', link_slug: slug, terms_accepted_at: now });
     await logForm(env, g.id, g.token, `${m.fname} ${m.lname}`, 'FAMILY ADDED', 'pending_review', `${m.rel}${m.age !== null ? ', age ' + m.age : ''}`);
   }
-  return null;
 }
 
 /** What the guest sees once identity and licence are settled. Rejected is never shown: it asks for more information. */
@@ -199,8 +215,9 @@ publicForm.post('/:slug/licence', async (c) => {
   const ref = str(f.get('ref'), 40);
   const p = await takeRef(env, slug, ref, ['licence']);
   if (!p) return c.json({ error: 'This step has timed out. Please start again.' }, 400);
-  const keys = await storeLicence(env, f, 'licence', 'your');
-  if (typeof keys === 'string') return c.json({ error: keys }, 400);
+  const ph = await readLicence(f, 'licence', 'your');
+  if (typeof ph === 'string') return c.json({ error: ph }, 400);
+  const keys = await putLicence(env, ph);
   const g = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<Guest & { license_back_r2_key: string | null }>();
   if (!g) return c.json({ error: 'Please start again.' }, 400);
   const old = [g.license_r2_key, g.license_back_r2_key].filter(Boolean) as string[];
@@ -223,10 +240,12 @@ publicForm.post('/:slug/apply', async (c) => {
   if (!p) return c.json({ error: 'This application has timed out. Please start again.' }, 400);
   const residence = str(f.get('residence'), 120);
   if (!residence) return c.json({ error: 'Please enter your place of residence.' }, 400);
-  const fam = parseFamily(f);
-  if (typeof fam === 'string') return c.json({ error: fam }, 400);
-  const keys = await storeLicence(env, f, 'licence', 'your');
-  if (typeof keys === 'string') return c.json({ error: keys }, 400);
+  // Validate every file (applicant + family) before writing anything, so a bad photo leaves no half-saved application.
+  const own = await readLicence(f, 'licence', 'your');
+  if (typeof own === 'string') return c.json({ error: own }, 400);
+  const fv = await readFamily(f);
+  if (typeof fv === 'string') return c.json({ error: fv }, 400);
+  const keys = await putLicence(env, own);
   const info = {
     social_handle: str(f.get('social'), 80), residence, community: str(f.get('community'), 120),
     verifier_first_name: name(f.get('verifier_fname')), verifier_last_name: name(f.get('verifier_lname')), accompanying: str(f.get('accompanying'), 500),
@@ -246,10 +265,9 @@ publicForm.post('/:slug/apply', async (c) => {
     const g = await insertGuest(env, { first_name: p.fname, last_name: p.lname, email: p.email, phone: p.phone, phone_digits: p.pd, status: 'pending_review', is_primary: 1, ...info, license_r2_key: keys.front, license_back_r2_key: keys.back, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
     gid = g.id; token = g.token; status = 'pending_review';
   }
-  const err = await addFamily(env, f, slug, { id: gid, email: p.email, phone: p.phone, pd: p.pd });
-  if (err) return c.json({ error: err }, 400);
   await dropRef(env, ref);
-  await logForm(env, gid, token, `${p.fname} ${p.lname}`, 'MORE INFO SUBMITTED', status, `Licence front+back${fam.length ? `; ${fam.length} family member(s)` : ''}`);
+  await addFamily(env, fv, slug, { id: gid, email: p.email, phone: p.phone, pd: p.pd });
+  await logForm(env, gid, token, `${p.fname} ${p.lname}`, 'MORE INFO SUBMITTED', status, `Licence front+back${fv.fam.length ? `; ${fv.fam.length} family member(s)` : ''}`);
   return c.json({ result: 'received' });
 });
 
@@ -262,9 +280,10 @@ publicForm.post('/:slug/family', async (c) => {
   const ref = str(f.get('ref'), 40);
   const p = await takeRef(env, slug, ref, ['family']);
   if (!p?.guestId) return c.json({ error: 'This step has timed out. Please start again.' }, 400);
-  const err = await addFamily(env, f, slug, { id: p.guestId, email: p.email, phone: p.phone, pd: p.pd });
-  if (err) return c.json({ error: err }, 400);
+  const fv = await readFamily(f);
+  if (typeof fv === 'string') return c.json({ error: fv }, 400);
   await dropRef(env, ref);
+  await addFamily(env, fv, slug, { id: p.guestId, email: p.email, phone: p.phone, pd: p.pd });
   return c.json({ result: 'received' });
 });
 

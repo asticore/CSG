@@ -8,19 +8,23 @@ import type { AuthUser, Env } from './types';
  * The owner then chooses who can see it in Settings -> Page permissions.
  */
 export const PAGES = [
-  { key: 'roster', label: 'Roster' },
-  { key: 'oneoff', label: 'Extra Shifts' },
-  { key: 'staff', label: 'Volunteers (contact details, notes)' },
-  { key: 'fac', label: 'Facilities' },
-  { key: 'map', label: 'Map' },
-  { key: 'hours', label: 'Hours' },
-  { key: 'reviews', label: 'Reviews' },
+  // `team: true` pages can also be given to non-admin logins (volunteers). Logins, Settings and
+  // Training (manage) are admin-only because they control accounts and permissions.
+  { key: 'roster', label: 'Roster', team: true },
+  { key: 'oneoff', label: 'Extra Shifts', team: true },
+  { key: 'staff', label: 'Volunteers (contact details, notes)', team: true },
+  { key: 'fac', label: 'Facilities', team: true },
+  { key: 'map', label: 'Map', team: true },
+  { key: 'hours', label: 'Hours', team: true },
+  { key: 'reviews', label: 'Reviews', team: true },
   { key: 'users', label: 'Logins and activity log' },
   { key: 'settings', label: 'Settings' },
-  { key: 'labs', label: 'Private (Labs)' },
-  { key: 'checkin', label: 'Event check-in: admin console' },
-  // `team: true` pages can also be given to non-admin logins (e.g. volunteers on the gate).
-  { key: 'gate', label: 'Event check-in: on-the-ground team', team: true },
+  { key: 'labs', label: 'Private (Labs)', team: true },
+  { key: 'checkin', label: 'Event check-in: admin console', team: true },
+  { key: 'gate', label: 'Event check-in: gate (on-the-ground team)', team: true },
+  { key: 'profile', label: 'My profile', team: true },
+  { key: 'training', label: 'Training (complete modules)', team: true },
+  { key: 'training_admin', label: 'Training (manage modules, see progress)' },
 ] as const;
 export const TEAM_PAGES: Set<string> = new Set(PAGES.filter((p) => 'team' in p && p.team).map((p) => p.key));
 

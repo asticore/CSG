@@ -6,8 +6,9 @@ import { data } from './data';
 import { meRoutes, passwordRoute } from './me';
 import { runBackup } from './backup';
 import { isOwner, pagesFor } from './pages';
+import { training, trainingAdmin } from './training';
 import { checkinAdmin, cleanupPending, gate, isLiveLink, publicForm } from './checkin';
-import { audit, clearThrottle, clientIp, isEmail, nowIso, str, throttled } from './util';
+import { actor, audit, clearThrottle, clientIp, isEmail, nowIso, str, throttled } from './util';
 import { checkPasswordStrength, hashPassword, safeEqual } from './password';
 
 let cached: { key: string; auth: Auth } | null = null;
@@ -156,27 +157,33 @@ app.all('/api/auth/*', async (c) => {
 });
 
 /* ------------------------------ session ------------------------------ */
+async function sessionInfo(c: any): Promise<{ user: AuthUser; impersonatedBy: string | null } | null> {
+  const s: any = await getAuth(c.env).api.getSession({ headers: c.req.raw.headers });
+  return s?.user ? { user: s.user as AuthUser, impersonatedBy: s.session?.impersonatedBy || null } : null;
+}
 async function sessionUser(c: any): Promise<AuthUser | null> {
-  const s = await getAuth(c.env).api.getSession({ headers: c.req.raw.headers });
-  return (s?.user as AuthUser | undefined) ?? null;
+  return (await sessionInfo(c))?.user ?? null;
 }
 
 app.get('/api/session', async (c) => {
-  const u = await sessionUser(c);
-  if (!u) return c.json({ error: 'Not signed in' }, 401);
-  const pages = u.mustChangePassword ? [] : [...(await pagesFor(c.env, u))];
-  return c.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: !!u.mustChangePassword }, pages, owner: isOwner(c.env, u) });
+  const si = await sessionInfo(c);
+  if (!si) return c.json({ error: 'Not signed in' }, 401);
+  const u = si.user;
+  const pages = u.mustChangePassword && !si.impersonatedBy ? [] : [...(await pagesFor(c.env, u))];
+  return c.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: !!u.mustChangePassword && !si.impersonatedBy }, pages, owner: isOwner(c.env, u), impersonating: !!si.impersonatedBy });
 });
 
 const needUser = async (c: any, next: any) => {
-  const u = await sessionUser(c);
-  if (!u) return c.json({ error: 'Not signed in' }, 401);
+  const si = await sessionInfo(c);
+  if (!si) return c.json({ error: 'Not signed in' }, 401);
+  const u = si.user;
+  c.set('impersonatedBy', si.impersonatedBy);
   if (u.banned) return c.json({ error: 'Login disabled' }, 403);
   c.set('user', u);
   await next();
 };
 const needReady = async (c: any, next: any) => {
-  if (c.get('user').mustChangePassword) return c.json({ error: 'Change your password first.', code: 'MUST_CHANGE_PASSWORD' }, 403);
+  if (c.get('user').mustChangePassword && !c.get('impersonatedBy')) return c.json({ error: 'Change your password first.', code: 'MUST_CHANGE_PASSWORD' }, 403);
   await next();
 };
 const needAdmin = async (c: any, next: any) => {
@@ -203,13 +210,17 @@ const needOwner = async (c: any, next: any) => {
 };
 
 const me = new Hono<AppEnv>();
+me.use('/password', async (c, next) => (c.get('impersonatedBy') ? c.json({ error: 'Not available while signed in as someone else.' }, 403) : next()));
 me.route('/password', passwordRoute(getAuth)); // allowed while a password change is pending
 me.use('*', needReady);
 me.route('/', meRoutes(getAuth));
 app.use('/api/me/*', needUser);
 app.use('/api/me', needUser);
-app.use('/api/data/*', needUser, needReady, needAdmin);
-app.use('/api/data', needUser, needReady, needAdmin);
+// Roster data: any login holding at least one data page (volunteers only if the owner grants them one).
+const DATA_PAGES = ['roster', 'oneoff', 'staff', 'fac', 'map', 'hours', 'reviews', 'settings'];
+const needDataPage = async (c: any, next: any) => (DATA_PAGES.some((k) => c.get('pages').has(k)) ? next() : c.json({ error: 'You do not have access to this page.' }, 403));
+app.use('/api/data/*', needUser, needReady, withPages, needDataPage);
+app.use('/api/data', needUser, needReady, withPages, needDataPage);
 app.use('/api/admin/*', needUser, needReady, needAdmin);
 app.use('/api/admin/users', needPage('users'));
 app.use('/api/admin/users/*', needPage('users'));
@@ -221,19 +232,48 @@ app.route('/api/me', me);
 app.route('/api/public/form', publicForm);
 app.use('/api/gate/*', needUser, needReady, withPages, needPage('gate'));
 app.route('/api/gate', gate);
-app.use('/api/checkin/*', needUser, needReady, needAdmin, needPage('checkin'));
+app.use('/api/checkin/*', needUser, needReady, withPages, needPage('checkin'));
 app.route('/api/checkin', checkinAdmin);
+app.use('/api/training/*', needUser, needReady, withPages, needPage('training'));
+app.use('/api/training', needUser, needReady, withPages, needPage('training'));
+app.route('/api/training', training);
+app.use('/api/training-admin/*', needUser, needReady, needAdmin, needPage('training_admin'));
+app.use('/api/training-admin', needUser, needReady, needAdmin, needPage('training_admin'));
+app.route('/api/training-admin', trainingAdmin);
+
+// "Sign in as": the owner can use the portal as another login for up to an hour (Better Auth impersonation).
+app.post('/api/impersonate', needUser, needReady, needAdmin, needOwner, async (c) => {
+  if (c.get('impersonatedBy')) return c.json({ error: 'Return to your own account first.' }, 400);
+  const b: any = await c.req.json().catch(() => ({}));
+  const t = await c.env.DB.prepare('SELECT id, email, banned FROM "user" WHERE id = ?').bind(str(b.userId, 64)).first<{ id: string; email: string; banned: number }>();
+  if (!t || t.id === c.get('user').id || t.banned) return c.json({ error: 'Cannot sign in as that login.' }, 400);
+  const r: any = await getAuth(c.env).api.impersonateUser({ headers: c.req.raw.headers, body: { userId: t.id }, returnHeaders: true });
+  await audit(c.env, actor(c), 'impersonate.start', t.email, clientIp(c), c.get('user').id);
+  const res = c.json({ ok: true });
+  r.headers?.forEach?.((v: string, k: string) => { if (k.toLowerCase() === 'set-cookie') res.headers.append('set-cookie', v); });
+  return res;
+});
+app.post('/api/impersonate/stop', needUser, async (c) => {
+  if (!c.get('impersonatedBy')) return c.json({ ok: true });
+  const r: any = await getAuth(c.env).api.stopImpersonating({ headers: c.req.raw.headers, returnHeaders: true });
+  await audit(c.env, c.get('user').email, 'impersonate.stop', '', clientIp(c), c.get('impersonatedBy'));
+  const res = c.json({ ok: true });
+  r.headers?.forEach?.((v: string, k: string) => { if (k.toLowerCase() === 'set-cookie') res.headers.append('set-cookie', v); });
+  return res;
+});
 app.route('/api/data', data);
 app.route('/api/admin', admin);
 app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
 /* ------------------------------ pages and static files ------------------------------ */
 const PUBLIC_FILES = new Set(['/login.js', '/auth.css', '/favicon.svg', '/checkin/form.js', '/checkin/checkin.css', '/checkin/lucide.min.js']);
-const ADMIN_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
+// The portal shell is the same for every login; what each person sees is decided by their pages (server-enforced).
+const PORTAL_FILES = (p: string) => p === '/app.js' || p === '/checkin/portal-ck.css' || p.startsWith('/vendor/');
+const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me']);
 // Scripts that belong to one page: served only to people allowed that page.
 const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/xlsx.full.min.js': 'checkin', '/checkin/gate.js': 'gate' };
 // Pages behind a page permission (any role that holds it).
-const PAGE_ROUTES: Record<string, [string, string]> = { '/checkin': ['checkin', '/checkin/admin.html'], '/gate': ['gate', '/checkin/gate.html'] };
+
 const serve = (c: any, file: string) => c.env.ASSETS.fetch(new Request(new URL(file, c.req.url)));
 
 app.get('*', async (c) => {
@@ -246,17 +286,12 @@ app.get('*', async (c) => {
   if (path === '/setup.js') return (await userCount(c.env)) === 0 ? serve(c, path) : c.notFound();
 
   const u = await sessionUser(c);
-  const unauth = () => (path === '/' ? c.redirect('/login') : PAGE_ROUTES[path] ? c.redirect(`/login?next=${path}`) : c.text('Not found', 404));
+  const unauth = () => (path === '/' ? c.redirect('/login') : PORTAL_PATHS.has(path) ? c.redirect(`/login?next=${path}`) : c.text('Not found', 404));
   if (!u || u.banned) return unauth();
-  if (path === '/') return serve(c, u.role === 'admin' ? '/index.html' : '/me.html');
-  if (path === '/me') return serve(c, '/me.html');
-  if (PAGE_ROUTES[path] || PAGE_ASSETS[path]) {
-    const [page, file] = PAGE_ROUTES[path] || [PAGE_ASSETS[path], path];
-    if (!u.mustChangePassword && (await pagesFor(c.env, u)).has(page)) return serve(c, file);
-    return PAGE_ROUTES[path] ? c.redirect('/') : c.text('Not found', 404);
-  }
-  if (['/me.js', '/me.css', '/app.css'].includes(path)) return serve(c, path);
-  if (u.role === 'admin' && ADMIN_FILES(path)) return serve(c, path);
+  if (PORTAL_PATHS.has(path)) return serve(c, '/index.html'); // app.js opens the matching tab
+  if (PAGE_ASSETS[path]) return !u.mustChangePassword && (await pagesFor(c.env, u)).has(PAGE_ASSETS[path]) ? serve(c, path) : c.text('Not found', 404);
+  if (path === '/app.css') return serve(c, path);
+  if (PORTAL_FILES(path)) return serve(c, path);
   return c.text('Not found', 404);
 });
 

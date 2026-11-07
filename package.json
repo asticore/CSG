@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "wrangler d1 migrations apply csg --local && wrangler dev --local-upstream localhost:8787 --var BASE_URL:http://localhost:8787 --var ADMIN_EMAIL:admin@example.com",
     "typecheck": "tsc --noEmit",
-    "build:css": "tailwindcss -c tailwind.config.cjs -i checkin.tw.css -o public/checkin/checkin.css --minify",
+    "build:css": "npm run build:css:form && npm run build:css:portal",
+    "build:css:form": "tailwindcss -c tailwind.config.cjs -i checkin.tw.css -o public/checkin/checkin.css --minify",
+    "build:css:portal": "tailwindcss -c tailwind.portal.config.cjs -i checkin.portal.tw.css -o public/checkin/portal-ck.css --minify",
     "db:migrate:local": "wrangler d1 migrations apply csg --local",
     "db:migrate:remote": "wrangler d1 migrations apply csg --remote",
     "db:new": "wrangler d1 migrations create csg",

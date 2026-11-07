@@ -2,7 +2,7 @@
 const f = document.getElementById('f'), m = document.getElementById('m'), go = document.getElementById('go');
 const show = (t, c = 'err') => { m.textContent = t; m.className = 'msg ' + c; };
 
-const nx = new URLSearchParams(location.search).get('next'), dest = /^\/(gate|checkin)$/.test(nx || '') ? nx : '/';
+const nx = new URLSearchParams(location.search).get('next'), dest = /^\/(gate|checkin|training|profile)$/.test(nx || '') ? nx : '/';
 fetch('/api/session', { credentials: 'same-origin' }).then(r => { if (r.ok) location.replace(dest); }).catch(() => {});
 
 f.addEventListener('submit', async e => {

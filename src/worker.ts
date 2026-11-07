@@ -7,6 +7,7 @@ import { meRoutes, passwordRoute } from './me';
 import { runBackup } from './backup';
 import { isOwner, pagesFor } from './pages';
 import { training, trainingAdmin } from './training';
+import { branding, serveLogo } from './branding';
 import { checkinAdmin, cleanupPending, gate, isLiveLink, publicForm } from './checkin';
 import { actor, audit, clearThrottle, clientIp, isEmail, nowIso, str, throttled } from './util';
 import { checkPasswordStrength, hashPassword, safeEqual } from './password';
@@ -70,7 +71,7 @@ app.use('/api/*', async (c, next) => {
     const len = Number(c.req.header('content-length') || 0);
     const path = new URL(c.req.url).pathname;
     // 4 MB for data saves, 9 MB for the public form (ID photo), 20 KB elsewhere. The upload route re-checks the file itself.
-    const max = path === '/api/data' ? 4_100_000 : /^\/api\/public\/form\/[A-Za-z0-9]+\/lookup$/.test(path) ? 9_000_000 : 20_000;
+    const max = path === '/api/data' ? 4_100_000 : path === '/api/branding/logo' ? 2_200_000 : /^\/api\/public\/form\/[A-Za-z0-9]+\/lookup$/.test(path) ? 9_000_000 : 20_000;
     if (len > max) return c.json({ error: 'Payload too large' }, 413);
   }
   await next();
@@ -234,6 +235,8 @@ app.use('/api/gate/*', needUser, needReady, withPages, needPage('gate'));
 app.route('/api/gate', gate);
 app.use('/api/checkin/*', needUser, needReady, withPages, needPage('checkin'));
 app.route('/api/checkin', checkinAdmin);
+app.use('/api/branding/*', needUser, needReady, needAdmin, needPage('settings'));
+app.route('/api/branding', branding);
 app.use('/api/training/*', needUser, needReady, withPages, needPage('training'));
 app.use('/api/training', needUser, needReady, withPages, needPage('training'));
 app.route('/api/training', training);
@@ -266,9 +269,9 @@ app.route('/api/admin', admin);
 app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
 /* ------------------------------ pages and static files ------------------------------ */
-const PUBLIC_FILES = new Set(['/login.js', '/auth.css', '/favicon.svg', '/checkin/form.js', '/checkin/checkin.css', '/checkin/lucide.min.js']);
+const PUBLIC_FILES = new Set(['/theme.js', '/login.js', '/auth.css', '/favicon.svg', '/checkin/form.js', '/checkin/checkin.css', '/checkin/lucide.min.js']);
 // The portal shell is the same for every login; what each person sees is decided by their pages (server-enforced).
-const PORTAL_FILES = (p: string) => p === '/app.js' || p === '/checkin/portal-ck.css' || p.startsWith('/vendor/');
+const PORTAL_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
 const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me']);
 // Scripts that belong to one page: served only to people allowed that page.
 const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/xlsx.full.min.js': 'checkin', '/checkin/gate.js': 'gate' };
@@ -279,6 +282,7 @@ const serve = (c: any, file: string) => c.env.ASSETS.fetch(new Request(new URL(f
 app.get('*', async (c) => {
   const path = new URL(c.req.url).pathname;
   if (PUBLIC_FILES.has(path)) return serve(c, path);
+  if (path === '/brand/logo') return serveLogo(c.env, c.req.raw);
   if (path === '/login') return serve(c, '/login.html');
   if (path === '/setup') return (await userCount(c.env)) === 0 ? serve(c, '/setup.html') : c.notFound();
   const fm = path.match(/^\/f\/([A-Za-z0-9]{24})$/);

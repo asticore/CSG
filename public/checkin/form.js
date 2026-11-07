@@ -54,10 +54,10 @@
     var text = $('dl-upload-text'), label = $('dl-upload-label');
     if (file) {
       text.textContent = 'ID Attached: ' + file.name;
-      label.classList.add('border-emerald-500', 'bg-emerald-950/20');
+      label.classList.add('border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/20');
     } else {
       text.textContent = 'Take Photo or Select File';
-      label.classList.remove('border-emerald-500', 'bg-emerald-950/20');
+      label.classList.remove('border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/20');
     }
   }
   $('input-license-file').addEventListener('change', function (e) {
@@ -124,19 +124,19 @@
   function renderFamilyRows(focusLast) {
     var c = $('family-rows-container');
     if (!family.length) {
-      c.innerHTML = '<div class="text-center py-4 text-xs sm:text-[11px] text-slate-500 bg-slate-950/50 rounded-xl border border-dashed border-slate-800">No family members added. Click "Add Member" if traveling in a group.</div>';
+      c.innerHTML = '<div class="text-center py-4 text-xs sm:text-[11px] text-slate-500 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">No family members added. Click "Add Member" if traveling in a group.</div>';
       return;
     }
     c.innerHTML = family.map(function (fam, i) {
-      return '<div class="p-2 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">' +
+      return '<div class="p-2 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">' +
         '<div class="grid grid-cols-2 gap-1.5">' +
-        '<input type="text" data-i="' + i + '" data-k="fname" maxlength="60" aria-label="Family member first name" placeholder="First Name" autocapitalize="words" value="' + esc(fam.fname) + '" class="bg-slate-900 border border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[11px] text-white focus:outline-none focus:border-indigo-500">' +
-        '<input type="text" data-i="' + i + '" data-k="lname" maxlength="60" aria-label="Family member last name" placeholder="Last Name" autocapitalize="words" value="' + esc(fam.lname) + '" class="bg-slate-900 border border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[11px] text-white focus:outline-none focus:border-indigo-500">' +
+        '<input type="text" data-i="' + i + '" data-k="fname" maxlength="60" aria-label="Family member first name" placeholder="First Name" autocapitalize="words" value="' + esc(fam.fname) + '" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[11px] text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">' +
+        '<input type="text" data-i="' + i + '" data-k="lname" maxlength="60" aria-label="Family member last name" placeholder="Last Name" autocapitalize="words" value="' + esc(fam.lname) + '" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[11px] text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500">' +
         '</div><div class="flex items-center justify-between space-x-2">' +
-        '<select data-i="' + i + '" data-k="rel" aria-label="Relationship" class="bg-slate-900 border border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[10px] text-slate-300">' +
+        '<select data-i="' + i + '" data-k="rel" aria-label="Relationship" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded px-2 py-2 sm:py-1 text-base sm:text-[10px] text-slate-700 dark:text-slate-300">' +
         REL_OPTIONS.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (fam.rel === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') +
         '</select>' +
-        '<button type="button" data-act="rm-family" data-i="' + i + '" class="text-rose-400 hover:text-rose-300 text-xs sm:text-[10px] font-bold px-3 py-2 sm:px-2 sm:py-0.5">Remove</button>' +
+        '<button type="button" data-act="rm-family" data-i="' + i + '" class="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 text-xs sm:text-[10px] font-bold px-3 py-2 sm:px-2 sm:py-0.5">Remove</button>' +
         '</div></div>';
     }).join('');
     if (focusLast) { var ins = c.querySelectorAll('input[data-k="fname"]'); if (ins.length) ins[ins.length - 1].focus(); }
@@ -192,10 +192,10 @@
     switch (d.result) {
       case 'approved':
         $('approved-group-list').innerHTML = (d.members || []).map(function (m) {
-          return '<div class="flex items-center justify-between p-2 bg-slate-900 rounded-lg border border-slate-800">' +
-            '<div><span class="text-xs font-bold text-white block">' + esc(m.name) + '</span>' +
-            '<span class="text-[10px] sm:text-[9px] text-indigo-400 font-semibold uppercase">' + esc(m.rel) + '</span></div>' +
-            '<div class="text-right"><span class="text-lg sm:text-sm font-mono font-black text-emerald-400 tracking-wider">#' + esc(m.token) + '</span></div></div>';
+          return '<div class="flex items-center justify-between p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">' +
+            '<div><span class="text-xs font-bold text-slate-900 dark:text-white block">' + esc(m.name) + '</span>' +
+            '<span class="text-[10px] sm:text-[9px] text-indigo-600 dark:text-indigo-400 font-semibold uppercase">' + esc(m.rel) + '</span></div>' +
+            '<div class="text-right"><span class="text-lg sm:text-sm font-mono font-black text-emerald-700 dark:text-emerald-400 tracking-wider">#' + esc(m.token) + '</span></div></div>';
         }).join('');
         show('result-approved'); break;
       case 'conditional':

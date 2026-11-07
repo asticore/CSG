@@ -67,12 +67,25 @@
             </div>
 
             <div>
-              <label for="input-license-file" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Upload Driver's License / ID *</label>
+              <label for="input-licence-front" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Driver's licence &mdash; FRONT *</label>
               <div class="relative">
-                <input type="file" id="input-license-file" accept="image/*" required class="sr-only">
-                <label for="input-license-file" id="dl-upload-label" class="w-full bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 rounded-lg py-3 sm:py-2 px-3 flex items-center justify-center space-x-2 cursor-pointer transition">
+                <input type="file" id="input-licence-front" accept="image/*" required class="sr-only">
+                <label for="input-licence-front" id="dl-front-label" class="w-full bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 rounded-lg py-3 sm:py-2 px-3 flex items-center justify-center space-x-2 cursor-pointer transition">
                   <i data-lucide="camera" class="w-5 h-5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 flex-none"></i>
-                  <span id="dl-upload-text" class="text-sm sm:text-xs text-slate-700 dark:text-slate-300 font-medium truncate">Take Photo or Select File</span>
+                  <img id="dl-front-thumb" alt="" class="hidden h-9 w-12 sm:h-7 sm:w-10 rounded object-cover flex-none border border-slate-300 dark:border-slate-700">
+                  <span id="dl-front-text" class="text-sm sm:text-xs text-slate-700 dark:text-slate-300 font-medium truncate">Take Photo or Select File</span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label for="input-licence-back" class="block text-[11px] sm:text-[10px] font-medium text-slate-700 dark:text-slate-300 mb-0.5">Driver's licence &mdash; BACK *</label>
+              <div class="relative">
+                <input type="file" id="input-licence-back" accept="image/*" required class="sr-only">
+                <label for="input-licence-back" id="dl-back-label" class="w-full bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 rounded-lg py-3 sm:py-2 px-3 flex items-center justify-center space-x-2 cursor-pointer transition">
+                  <i data-lucide="camera" class="w-5 h-5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 flex-none"></i>
+                  <img id="dl-back-thumb" alt="" class="hidden h-9 w-12 sm:h-7 sm:w-10 rounded object-cover flex-none border border-slate-300 dark:border-slate-700">
+                  <span id="dl-back-text" class="text-sm sm:text-xs text-slate-700 dark:text-slate-300 font-medium truncate">Take Photo or Select File</span>
                 </label>
               </div>
             </div>

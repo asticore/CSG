@@ -90,14 +90,24 @@ publicForm.post('/:slug/lookup', async (c) => {
     family = raw.map((m: any) => ({ fname: name(m?.fname), lname: name(m?.lname), rel: RELS.includes(m?.rel) ? m.rel : 'Relative' })).filter((m) => m.fname && m.lname);
   } catch { return c.json({ error: 'Invalid family list.' }, 400); }
 
-  const file = f.get('licence');
-  if (!(file instanceof File) || !file.size) return c.json({ error: "Please add a photo of your driver's licence or ID." }, 400);
-  if (file.size > MAX_LICENCE) return c.json({ error: 'That photo is too large (8 MB maximum).' }, 400);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const kind = imageType(bytes);
-  if (!kind) return c.json({ error: 'The ID must be a photo (JPEG, PNG, WebP or HEIC).' }, 400);
-  const licenceKey = `checkin/licence/${newId()}.${kind.ext}`;
-  await env.FILES.put(licenceKey, bytes, { httpMetadata: { contentType: kind.type } });
+  // Driver's licence: front AND back photos are required.
+  const keys: Record<'front' | 'back', string> = { front: '', back: '' };
+  const types: Record<'front' | 'back', string> = { front: '', back: '' };
+  for (const side of ['front', 'back'] as const) {
+    const file = f.get(`licence_${side}`);
+    if (!(file instanceof File) || !file.size) return c.json({ error: `Please add a photo of the ${side} of your driver's licence.` }, 400);
+    if (file.size > MAX_LICENCE) return c.json({ error: `The ${side} photo is too large (8 MB maximum).` }, 400);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const kind = imageType(bytes);
+    if (!kind) return c.json({ error: `The ${side} of the licence must be a photo (JPEG, PNG, WebP or HEIC).` }, 400);
+    keys[side] = `checkin/licence/${newId()}-${side}.${kind.ext}`;
+    types[side] = kind.type;
+  }
+  // Store only after both files validated.
+  for (const side of ['front', 'back'] as const) {
+    const file = f.get(`licence_${side}`) as File;
+    await env.FILES.put(keys[side], await file.arrayBuffer(), { httpMetadata: { contentType: types[side] } });
+  }
 
   // Strict match: first AND last name, plus the same email or phone.
   const match = await env.DB.prepare(
@@ -107,15 +117,15 @@ publicForm.post('/:slug/lookup', async (c) => {
 
   if (!match) {
     const ref = randomSlug(32);
-    await env.DB.prepare('INSERT INTO checkin_pending (ref, link_slug, data, license_r2_key, expires_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(ref, slug, JSON.stringify({ fname, lname, email, phone, pd, family }), licenceKey, Date.now() + 45 * 60_000).run();
+    await env.DB.prepare('INSERT INTO checkin_pending (ref, link_slug, data, license_r2_key, license_back_r2_key, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(ref, slug, JSON.stringify({ fname, lname, email, phone, pd, family }), keys.front, keys.back, Date.now() + 45 * 60_000).run();
     return c.json({ result: 'not_found', ref });
   }
 
   // Known guest: keep the newest ID photo, record consent.
-  const oldKey = match.license_r2_key;
-  await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, terms_accepted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(licenceKey, match.id).run();
-  if (oldKey && oldKey !== licenceKey) await env.FILES.delete(oldKey);
+  const old = [match.license_r2_key, (match as any).license_back_r2_key].filter(Boolean) as string[];
+  await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, terms_accepted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(keys.front, keys.back, match.id).run();
+  if (old.length) await env.FILES.delete(old);
 
   // Family members: reuse an existing linked person with the same name, otherwise create one with the primary's status.
   const members = [{ name: `${match.first_name} ${match.last_name}`, token: match.token, rel: 'Primary' }];
@@ -141,7 +151,7 @@ publicForm.post('/:slug/apply', async (c) => {
   const b: any = await c.req.json().catch(() => null);
   if (!b || str(b.website, 100)) return c.json({ error: 'Invalid form.' }, 400);
   const ref = str(b.ref, 40);
-  const p = await env.DB.prepare('SELECT * FROM checkin_pending WHERE ref = ? AND link_slug = ? AND expires_at > ?').bind(ref, slug, Date.now()).first<{ data: string; license_r2_key: string }>();
+  const p = await env.DB.prepare('SELECT * FROM checkin_pending WHERE ref = ? AND link_slug = ? AND expires_at > ?').bind(ref, slug, Date.now()).first<{ data: string; license_r2_key: string; license_back_r2_key: string | null }>();
   if (!p) return c.json({ error: 'This application has timed out. Please start again.' }, 400);
   const residence = str(b.residence, 120);
   if (!residence) return c.json({ error: 'Please enter your place of residence.' }, 400);
@@ -150,7 +160,7 @@ publicForm.post('/:slug/apply', async (c) => {
   const primary = await insertGuest(env, {
     first_name: d.fname, last_name: d.lname, email: d.email, phone: d.phone, phone_digits: d.pd, status: 'pending_review', is_primary: 1,
     social_handle: str(b.social, 80), residence, community: str(b.community, 120), verifier_first_name: name(b.verifier_fname), verifier_last_name: name(b.verifier_lname),
-    accompanying: str(b.accompanying, 500), license_r2_key: p.license_r2_key, source: 'form', link_slug: slug, terms_accepted_at: now,
+    accompanying: str(b.accompanying, 500), license_r2_key: p.license_r2_key, license_back_r2_key: p.license_back_r2_key, source: 'form', link_slug: slug, terms_accepted_at: now,
   });
   for (const m of d.family || []) {
     await insertGuest(env, { first_name: m.fname, last_name: m.lname, email: d.email, phone: d.phone, phone_digits: d.pd, status: 'pending_review', is_primary: 0, parent_id: primary.id, family_rel: m.rel, source: 'family', link_slug: slug, terms_accepted_at: now });
@@ -159,6 +169,36 @@ publicForm.post('/:slug/apply', async (c) => {
   await audit(env, `${d.email}`, 'checkin.apply', `${d.fname} ${d.lname}`, ip);
   return c.json({ result: 'received' });
 });
+
+/* ============================== notes + ID photos (shared by gate and admin) ============================== */
+
+const listNotes = async (env: Env, guestId: string) =>
+  (await env.DB.prepare('SELECT id, author_name, body, created_at FROM guest_notes WHERE guest_id = ? ORDER BY id DESC LIMIT 200').bind(guestId).all()).results;
+
+async function addNote(c: any, guestId: string) {
+  const b: any = await c.req.json().catch(() => ({}));
+  const body = str(b.body, 2000);
+  if (!body) return c.json({ error: 'Write a note first.' }, 400);
+  const g = await c.env.DB.prepare('SELECT first_name, last_name FROM guests WHERE id = ?').bind(guestId).first();
+  if (!g) return c.json({ error: 'Not found' }, 404);
+  if (await throttled(c.env, `note:${c.get('user').id}`, 60, 600)) return c.json({ error: 'Too many notes - slow down.' }, 429);
+  const u = c.get('user');
+  await c.env.DB.prepare('INSERT INTO guest_notes (guest_id, author_id, author_name, body) VALUES (?, ?, ?, ?)').bind(guestId, u.id, u.name, body).run();
+  await audit(c.env, actor(c), 'checkin.note', `${g.first_name} ${g.last_name}`, clientIp(c), u.id);
+  return c.json({ notes: await listNotes(c.env, guestId) });
+}
+
+/** Streams the front or back licence photo; every view is written to the audit log. */
+async function licenceResponse(c: any, by: 'id' | 'token', value: string) {
+  const side = c.req.query('side') === 'back' ? 'back' : 'front';
+  const g = await c.env.DB.prepare(`SELECT first_name, last_name, license_r2_key, license_back_r2_key FROM guests WHERE ${by === 'id' ? 'id' : 'token'} = ?`).bind(value).first();
+  const key = g && (side === 'back' ? g.license_back_r2_key : g.license_r2_key);
+  if (!key) return c.json({ error: 'No ID photo' }, 404);
+  const o = await c.env.FILES.get(key);
+  if (!o) return c.json({ error: 'No ID photo' }, 404);
+  await audit(c.env, actor(c), 'checkin.licence-view', `${g.first_name} ${g.last_name} (${side})`, clientIp(c), c.get('user').id);
+  return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'application/octet-stream', 'content-disposition': 'inline' } });
+}
 
 /* ============================== gate team (login + 'gate' page) ============================== */
 
@@ -186,6 +226,29 @@ gate.get('/search', async (c) => {
     `SELECT first_name, last_name, token, status, checked_in FROM guests WHERE lower(first_name || ' ' || last_name) LIKE ? ESCAPE '\\' ORDER BY last_name, first_name LIMIT 25`,
   ).bind(like).all();
   return c.json({ rows: r.results });
+});
+
+// Full picture of one attendee for the gate: status, contact, whole family group, notes, ID photo flags.
+gate.get('/guest/:token', async (c) => {
+  const code = c.req.param('token').toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(code)) return c.json({ error: 'Bad code' }, 400);
+  const g = await c.env.DB.prepare('SELECT * FROM guests WHERE token = ?').bind(code).first<any>();
+  if (!g) return c.json({ error: 'Not found' }, 404);
+  const head = g.parent_id || g.id; // the primary of this group
+  const group = (await c.env.DB.prepare(
+    `SELECT id, first_name, last_name, token, status, checked_in, is_primary, family_rel FROM guests WHERE id = ? OR parent_id = ? ORDER BY is_primary DESC, created_at`,
+  ).bind(head, head).all()).results;
+  const { license_r2_key, license_back_r2_key, phone_digits, link_slug, source, ...rest } = g;
+  return c.json({
+    guest: { ...rest, has_front: !!license_r2_key, has_back: !!license_back_r2_key },
+    group, notes: await listNotes(c.env, g.id),
+  });
+});
+gate.get('/guest/:token/licence', async (c) => licenceResponse(c, 'token', c.req.param('token').toUpperCase()));
+gate.post('/guest/:token/notes', async (c) => {
+  const g = await c.env.DB.prepare('SELECT id FROM guests WHERE token = ?').bind(c.req.param('token').toUpperCase()).first<{ id: string }>();
+  if (!g) return c.json({ error: 'Not found' }, 404);
+  return addNote(c, g.id);
 });
 
 gate.post('/action', async (c) => {
@@ -221,7 +284,7 @@ export const checkinAdmin = new Hono<AppEnv>();
 checkinAdmin.get('/guests', async (c) => {
   const r = await c.env.DB.prepare(
     `SELECT g.id, g.first_name, g.last_name, g.email, g.phone, g.status, g.token, g.is_primary, g.parent_id, g.family_rel, g.checked_in,
-            g.license_r2_key IS NOT NULL AS has_licence, g.source, g.created_at,
+            g.license_r2_key IS NOT NULL AS has_front, g.license_back_r2_key IS NOT NULL AS has_back, (g.license_r2_key IS NOT NULL AND g.license_back_r2_key IS NOT NULL) AS has_licence, g.source, g.created_at,
             p.first_name AS parent_first, p.last_name AS parent_last, p.token AS parent_token
        FROM guests g LEFT JOIN guests p ON p.id = g.parent_id ORDER BY g.created_at LIMIT 10000`,
   ).all();
@@ -238,17 +301,19 @@ checkinAdmin.get('/guests/:id', async (c) => {
   if (vn) {
     voucher = await env.DB.prepare(`SELECT first_name, last_name, phone, status FROM guests WHERE lower(first_name || ' ' || last_name) = ? AND id != ? LIMIT 1`).bind(vn.toLowerCase(), id).first();
   }
-  const { license_r2_key, phone_digits, ...rest } = g;
-  return c.json({ guest: { ...rest, has_licence: !!license_r2_key }, family, voucher, voucher_name: vn });
+  const { license_r2_key, license_back_r2_key, phone_digits, ...rest } = g;
+  const notes = await listNotes(env, id);
+  return c.json({ guest: { ...rest, has_front: !!license_r2_key, has_back: !!license_back_r2_key, has_licence: !!(license_r2_key && license_back_r2_key) }, family, voucher, voucher_name: vn, notes });
 });
 
-checkinAdmin.get('/guests/:id/licence', async (c) => {
-  const g = await c.env.DB.prepare('SELECT first_name, last_name, license_r2_key FROM guests WHERE id = ?').bind(c.req.param('id')).first<any>();
-  if (!g?.license_r2_key) return c.json({ error: 'No ID photo' }, 404);
-  const o = await c.env.FILES.get(g.license_r2_key);
-  if (!o) return c.json({ error: 'No ID photo' }, 404);
-  await audit(c.env, actor(c), 'checkin.licence-view', `${g.first_name} ${g.last_name}`, clientIp(c), c.get('user').id);
-  return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'application/octet-stream', 'content-disposition': 'inline' } });
+checkinAdmin.get('/guests/:id/licence', async (c) => licenceResponse(c, 'id', c.req.param('id')));
+
+checkinAdmin.get('/guests/:id/notes', async (c) => c.json({ notes: await listNotes(c.env, c.req.param('id')) }));
+checkinAdmin.post('/guests/:id/notes', async (c) => addNote(c, c.req.param('id')));
+checkinAdmin.delete('/guests/:id/notes/:note', async (c) => {
+  await c.env.DB.prepare('DELETE FROM guest_notes WHERE id = ? AND guest_id = ?').bind(Number(c.req.param('note')), c.req.param('id')).run();
+  await audit(c.env, actor(c), 'checkin.note-delete', c.req.param('note'), clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
 });
 
 checkinAdmin.patch('/guests/:id', async (c) => {
@@ -266,13 +331,14 @@ checkinAdmin.patch('/guests/:id', async (c) => {
 
 checkinAdmin.delete('/guests/:id', async (c) => {
   const id = c.req.param('id');
-  const g = await c.env.DB.prepare('SELECT first_name, last_name, license_r2_key FROM guests WHERE id = ?').bind(id).first<any>();
+  const g = await c.env.DB.prepare('SELECT first_name, last_name, license_r2_key, license_back_r2_key FROM guests WHERE id = ?').bind(id).first<any>();
   if (!g) return c.json({ error: 'Not found' }, 404);
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE guests SET parent_id = NULL WHERE parent_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM guests WHERE id = ?').bind(id),
   ]);
-  if (g.license_r2_key) await c.env.FILES.delete(g.license_r2_key);
+  const photos = [g.license_r2_key, g.license_back_r2_key].filter(Boolean);
+  if (photos.length) await c.env.FILES.delete(photos);
   await audit(c.env, actor(c), 'checkin.delete', `${g.first_name} ${g.last_name}`, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
 });
@@ -331,8 +397,8 @@ checkinAdmin.delete('/links/:slug', async (c) => {
 
 /** Nightly: drop abandoned "not found" submissions and their ID photos. */
 export async function cleanupPending(env: Env) {
-  const old = (await env.DB.prepare('SELECT ref, license_r2_key FROM checkin_pending WHERE expires_at < ?').bind(Date.now()).all<{ ref: string; license_r2_key: string | null }>()).results;
-  const keys = old.map((o) => o.license_r2_key).filter(Boolean) as string[];
+  const old = (await env.DB.prepare('SELECT ref, license_r2_key, license_back_r2_key FROM checkin_pending WHERE expires_at < ?').bind(Date.now()).all<{ ref: string; license_r2_key: string | null; license_back_r2_key: string | null }>()).results;
+  const keys = old.flatMap((o) => [o.license_r2_key, o.license_back_r2_key]).filter(Boolean) as string[];
   if (keys.length) await env.FILES.delete(keys);
   if (old.length) await env.DB.prepare('DELETE FROM checkin_pending WHERE expires_at < ?').bind(Date.now()).run();
 }

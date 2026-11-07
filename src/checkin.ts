@@ -321,19 +321,21 @@ async function licenceResponse(c: any, by: 'id' | 'token', value: string) {
 
 export const gate = new Hono<AppEnv>();
 
-async function gateStats(env: Env) {
+async function gateStats(env: Env, eventId = '') {
+  const ev = eventId ? 'AND event_id = ?' : '';
   const r = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM guests WHERE checked_in = 1) AS inside,
-            (SELECT COUNT(*) FROM gate_logs WHERE action = 'CHECK IN') AS totalIn,
-            (SELECT COUNT(*) FROM gate_logs WHERE action = 'CHECK OUT') AS totalOut`,
-  ).first<{ inside: number; totalIn: number; totalOut: number }>();
-  return r || { inside: 0, totalIn: 0, totalOut: 0 };
+            (SELECT COUNT(*) FROM gate_logs WHERE action = 'CHECK IN' ${ev}) AS totalIn,
+            (SELECT COUNT(*) FROM gate_logs WHERE action = 'CHECK OUT' ${ev}) AS totalOut,
+            (SELECT COUNT(*) FROM gate_logs WHERE action = 'DENIED' ${ev}) AS denied`,
+  ).bind(...(eventId ? [eventId, eventId, eventId] : [])).first<{ inside: number; totalIn: number; totalOut: number; denied: number }>();
+  return r || { inside: 0, totalIn: 0, totalOut: 0, denied: 0 };
 }
-const recent = async (env: Env, limit: number) =>
-  (await env.DB.prepare(`SELECT id, timestamp, token, guest_name, action, status_at_time, operator_name FROM gate_logs WHERE action IN ('CHECK IN', 'CHECK OUT', 'DENIED') ORDER BY id DESC LIMIT ?`).bind(limit).all()).results;
+const recent = async (env: Env, limit: number, eventId = '') =>
+  (await env.DB.prepare(`SELECT id, timestamp, token, guest_name, action, status_at_time, operator_name FROM gate_logs WHERE action IN ('CHECK IN', 'CHECK OUT', 'DENIED') ${eventId ? 'AND event_id = ?' : ''} ORDER BY id DESC LIMIT ?`).bind(...(eventId ? [eventId, limit] : [limit])).all()).results;
 
-gate.get('/stats', async (c) => c.json(await gateStats(c.env)));
-gate.get('/recent', async (c) => c.json({ rows: await recent(c.env, 5) }));
+gate.get('/stats', async (c) => c.json({ ...(await gateStats(c.env, c.get('event')?.id)), event: c.get('event') }));
+gate.get('/recent', async (c) => c.json({ rows: await recent(c.env, 10, c.get('event')?.id) }));
 
 gate.get('/search', async (c) => {
   const q = str(c.req.query('q'), 60).toLowerCase();
@@ -377,7 +379,7 @@ gate.post('/action', async (c) => {
   const g = await env.DB.prepare('SELECT * FROM guests WHERE token = ?').bind(code).first<Guest>();
   if (!g) return c.json({ tone: 'error', message: `Token #${code} not found in roster.` });
   const full = `${g.first_name} ${g.last_name}`;
-  const log = (act: string) => env.DB.prepare('INSERT INTO gate_logs (guest_id, token, guest_name, action, status_at_time, operator_id, operator_name) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(g.id, code, full, act, g.status, u.id, u.name);
+  const log = (act: string) => env.DB.prepare('INSERT INTO gate_logs (guest_id, token, guest_name, action, status_at_time, operator_id, operator_name, event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(g.id, code, full, act, g.status, u.id, u.name, c.get('event')?.id || null);
 
   if (action === 'in') {
     if (g.status === 'rejected' || g.status === 'pending_review') {

@@ -11,7 +11,7 @@
   var REL_OPTIONS = [['Kid', 'Kid / Child'], ['Spouse', 'Spouse / Partner'], ['Parent', 'Parent'], ['Uncle/Aunt', 'Uncle / Aunt'], ['Relative', 'Relative']];
 
   var primary = null;      // { fname, lname, email, phone }
-  var licenceFile = null;  // File chosen by the guest
+  var licence = { front: null, back: null };  // Files chosen by the guest
   var family = [];         // [{ fname, lname, rel }]
   var pendingRef = null;   // ref returned for a not-found guest
   var busy = false;
@@ -49,29 +49,51 @@
     }
   }
 
-  /* ---------- licence photo ---------- */
-  function setDlLabel(file) {
-    var text = $('dl-upload-text'), label = $('dl-upload-label');
+  /* ---------- licence photos (front + back) ---------- */
+  var SIDE_NAME = { front: 'Front', back: 'Back' };
+  var EMERALD = ['border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/20'];
+  var IDLE = ['border-slate-300', 'dark:border-slate-700', 'bg-slate-50', 'dark:bg-slate-950'];
+  function setDlLabel(side, file) {
+    var text = $('dl-' + side + '-text'), label = $('dl-' + side + '-label'), thumb = $('dl-' + side + '-thumb');
+    thumb.classList.add('hidden'); thumb.removeAttribute('src');
     if (file) {
-      text.textContent = 'ID Attached: ' + file.name;
-      label.classList.add('border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/20');
+      text.textContent = SIDE_NAME[side] + ' attached: ' + file.name;
+      IDLE.forEach(function (c) { label.classList.remove(c); });
+      EMERALD.forEach(function (c) { label.classList.add(c); });
+      makeThumb(file).then(function (url) {
+        if (url && licence[side] === file) { thumb.src = url; thumb.classList.remove('hidden'); }
+      });
     } else {
       text.textContent = 'Take Photo or Select File';
-      label.classList.remove('border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/20');
+      EMERALD.forEach(function (c) { label.classList.remove(c); });
+      IDLE.forEach(function (c) { label.classList.add(c); });
     }
   }
-  $('input-license-file').addEventListener('change', function (e) {
-    var f = e.target.files && e.target.files[0];
-    if (f && f.size > MAX_BYTES) {
-      e.target.value = '';
-      licenceFile = null;
-      setDlLabel(null);
-      showError('step1-error', 'That photo is too large (8 MB maximum). Please choose a smaller one or retake it.');
-      return;
-    }
-    $('step1-error').classList.add('hidden');
-    licenceFile = f || null;
-    setDlLabel(licenceFile);
+  // Small data: URL preview (the page CSP does not allow blob: images).
+  function makeThumb(file) {
+    return loadBitmap(file).then(function (bmp) {
+      var scale = Math.min(1, 96 / Math.max(bmp.width, bmp.height));
+      var cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(bmp.width * scale)); cv.height = Math.max(1, Math.round(bmp.height * scale));
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      if (bmp.close) bmp.close();
+      return cv.toDataURL('image/jpeg', 0.7);
+    }).catch(function () { return null; });
+  }
+  ['front', 'back'].forEach(function (side) {
+    $('input-licence-' + side).addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (f && f.size > MAX_BYTES) {
+        e.target.value = '';
+        licence[side] = null;
+        setDlLabel(side, null);
+        showError('step1-error', 'That photo is too large (8 MB maximum). Please choose a smaller one or retake it.');
+        return;
+      }
+      $('step1-error').classList.add('hidden');
+      licence[side] = f || null;
+      setDlLabel(side, licence[side]);
+    });
   });
 
   // Downscale to <= 1600px on the longest side, JPEG 0.85. Falls back to the original file if the browser cannot decode it.
@@ -106,8 +128,9 @@
   $('checkin-form').addEventListener('submit', function (e) {
     e.preventDefault();
     clearErrors();
-    if (!licenceFile) { showError('step1-error', "Please add a photo of your driver's licence or ID."); return; }
-    if (licenceFile.size > MAX_BYTES) { showError('step1-error', 'That photo is too large (8 MB maximum).'); return; }
+    if (!licence.front) { showError('step1-error', "Please add a photo of the FRONT of your driver's licence."); return; }
+    if (!licence.back) { showError('step1-error', "Please add a photo of the BACK of your driver's licence."); return; }
+    if (licence.front.size > MAX_BYTES || licence.back.size > MAX_BYTES) { showError('step1-error', 'That photo is too large (8 MB maximum).'); return; }
     primary = {
       fname: $('input-fname').value.trim(),
       lname: $('input-lname').value.trim(),
@@ -166,7 +189,7 @@
     var btn = $('verify-btn'), txt = $('verify-btn-text');
     setBusy(btn, txt, true, 'Verify & Check Database');
     try {
-      var photo = await prepPhoto(licenceFile);
+      var front = await prepPhoto(licence.front), back = await prepPhoto(licence.back);
       var fd = new FormData();
       fd.append('fname', primary.fname);
       fd.append('lname', primary.lname);
@@ -175,7 +198,8 @@
       fd.append('terms', '1');
       fd.append('truth', '1');
       fd.append('family', JSON.stringify(family.map(function (m) { return { fname: m.fname.trim(), lname: m.lname.trim(), rel: m.rel }; }).filter(function (m) { return m.fname && m.lname; })));
-      fd.append('licence', photo, photo === licenceFile ? (licenceFile.name || 'licence') : 'licence.jpg');
+      fd.append('licence_front', front, front === licence.front ? (licence.front.name || 'licence-front') : 'licence-front.jpg');
+      fd.append('licence_back', back, back === licence.back ? (licence.back.name || 'licence-back') : 'licence-back.jpg');
       fd.append('website', $('input-website').value || '');
       var res = await fetch(base + '/lookup', { method: 'POST', body: fd, credentials: 'same-origin' });
       var data = await res.json().catch(function () { return {}; });
@@ -242,10 +266,10 @@
 
   /* ---------- reset ---------- */
   function resetForm() {
-    family = []; primary = null; licenceFile = null; pendingRef = null;
+    family = []; primary = null; licence = { front: null, back: null }; pendingRef = null;
     $('checkin-form').reset();
     $('new-guest-form').reset();
-    setDlLabel(null);
+    setDlLabel('front', null); setDlLabel('back', null);
     $('email-fix-hint').classList.add('hidden');
     clearErrors();
     show('step-1-form');

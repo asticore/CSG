@@ -71,7 +71,7 @@ app.use('/api/*', async (c, next) => {
     const len = Number(c.req.header('content-length') || 0);
     const path = new URL(c.req.url).pathname;
     // 4 MB for data saves, 9 MB for the public form (ID photo), 20 KB elsewhere. The upload route re-checks the file itself.
-    const max = path === '/api/data' ? 4_100_000 : path === '/api/branding/logo' ? 2_200_000 : /^\/api\/public\/form\/[A-Za-z0-9]+\/lookup$/.test(path) ? 9_000_000 : 20_000;
+    const max = path === '/api/data' ? 4_100_000 : path === '/api/branding/logo' ? 2_200_000 : /^\/api\/public\/form\/[A-Za-z0-9]+\/lookup$/.test(path) ? 17_000_000 : 20_000;
     if (len > max) return c.json({ error: 'Payload too large' }, 413);
   }
   await next();

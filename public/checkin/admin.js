@@ -28,7 +28,7 @@
         '<button type="button" class="b" data-act="refresh">' + ico('refresh') + 'Refresh</button>' +
       '</div></div>' +
     '<div class="seg" role="group" aria-label="Check-in sections">' +
-      '<button type="button" id="admin-subtab-roster" data-act="subtab" data-tab="roster" class="on" aria-pressed="true">Roster</button>' +
+      '<button type="button" id="admin-subtab-attendees" data-act="subtab" data-tab="attendees" class="on" aria-pressed="true">Attendees</button>' +
       '<button type="button" id="admin-subtab-movements" data-act="subtab" data-tab="movements" aria-pressed="false">Movements</button>' +
       '<button type="button" id="admin-subtab-links" data-act="subtab" data-tab="links" aria-pressed="false">Form Links</button>' +
     '</div>' +
@@ -40,8 +40,8 @@
       '<div class="ck-search">' + ico('search') + '<input type="text" id="admin-search-input" aria-label="Search guests" placeholder="Search name, email, phone, code..." autocomplete="off"></div>' +
       '<span class="sp"></span><span id="admin-count" class="mut small"></span>' +
     '</div>' +
-    '<div id="admin-panel-roster" class="card"><table>' +
-      '<thead><tr><th>Code</th><th>Guest</th><th>Relationship / group</th><th>Contact</th><th>ID photo</th><th>Status</th><th></th></tr></thead>' +
+    '<div id="admin-panel-attendees" class="card"><table>' +
+      '<thead><tr><th>Code</th><th>Guest</th><th>Relationship / group</th><th>Contact</th><th>ID photos</th><th>Status</th><th></th></tr></thead>' +
       '<tbody id="admin-table-body"></tbody></table></div>' +
     '<div id="admin-panel-movements" class="card" hidden><div id="admin-movements-scroll" class="ck-scroll"><table>' +
       '<thead><tr><th>Time</th><th>Code</th><th>Guest</th><th>Action</th><th>Status result</th><th>Operator</th></tr></thead>' +
@@ -60,6 +60,7 @@
       '</div>' +
       '<div id="admin-links-list"></div>' +
     '</div>' +
+    '<div id="photo-zoom" class="overlay" role="dialog" aria-modal="true" aria-label="Licence photo" style="z-index:2100;align-items:center" hidden><img id="photo-zoom-img" alt="Driver\'s licence" style="max-width:100%;max-height:90dvh;border-radius:10px;background:#000"></div>' +
     '<div id="modal-guest-details" class="overlay" role="dialog" aria-modal="true" aria-label="Guest details" hidden><div class="modal">' +
       '<div class="ck-modal-hd"><div><h2 id="modal-det-name">Guest details</h2><span id="modal-det-token" class="ck-tok">#--</span></div>' +
         '<button type="button" class="ck-x" data-act="close-modal" aria-label="Close">' + ico('x') + '</button></div>' +
@@ -82,8 +83,12 @@
       '</div>' +
       '<div class="ck-lbl">Group &amp; accompanying</div>' +
       '<div class="ck-box"><div id="modal-det-family"></div><p id="modal-det-accompanying" class="small mut" style="margin:6px 0 0">--</p></div>' +
-      '<div class="ck-lbl">Driver\'s licence photo</div>' +
-      '<div class="ck-box"><div id="modal-det-licence" class="ck-lic"></div></div>' +
+      '<div class="ck-lbl">Driver\'s licence photos</div>' +
+      '<div class="ck-box"><div id="modal-det-licence" class="ck-lic2"></div></div>' +
+      '<div class="ck-lbl">Notes</div>' +
+      '<div class="ck-box"><div id="modal-det-notes"></div>' +
+        '<textarea id="modal-note-input" rows="2" maxlength="1000" placeholder="Add a note about this attendee..." aria-label="New note" style="width:100%;margin-top:8px"></textarea>' +
+        '<div style="margin-top:8px;text-align:right"><button type="button" class="b sm p" data-act="add-note">Add note</button></div></div>' +
       '<div class="acts"><button type="button" class="b d l" id="modal-delete-btn" data-act="delete-guest">' + ico('trash') + 'Delete guest</button><button type="button" class="b" data-act="close-modal">Close</button></div>' +
     '</div></div>' +
   '</div>';
@@ -113,14 +118,14 @@
     return !!(a.closest('#admin-table-body') || a.closest('#admin-panel-links') || a.closest('#admin-movements-table-body'));
   }
   function keepScroll(fn) {
-    var y = window.scrollY, box = $('admin-movements-scroll'), t = box ? box.scrollTop : 0, xs = $('admin-panel-roster'), l = xs ? xs.scrollLeft : 0;
+    var y = window.scrollY, box = $('admin-movements-scroll'), t = box ? box.scrollTop : 0, xs = $('admin-panel-attendees'), l = xs ? xs.scrollLeft : 0;
     fn();
     if (box) box.scrollTop = t;
     if (xs) xs.scrollLeft = l;
     window.scrollTo(window.scrollX, y);
   }
 
-  /* ---------- roster ---------- */
+  /* ---------- attendees ---------- */
   function filteredRows() {
     var f = $('admin-filter-status').value, q = $('admin-search-input').value.toLowerCase().trim().replace(/^#/, '');
     return state.rows.filter(function (r) {
@@ -128,17 +133,20 @@
       return (r.first_name + ' ' + r.last_name + ' ' + (r.email || '') + ' ' + (r.phone || '') + ' ' + (r.token || '')).toLowerCase().indexOf(q) >= 0;
     });
   }
-  function renderRoster() {
+  function renderAttendees() {
     var rows = filteredRows();
     keepScroll(function () {
       $('admin-count').textContent = rows.length === state.rows.length ? state.rows.length + ' guest' + (state.rows.length === 1 ? '' : 's') : rows.length + ' of ' + state.rows.length + ' guests';
       $('admin-table-body').innerHTML = rows.map(function (r) {
         var conn = (!r.is_primary && r.parent_id && r.parent_first != null)
           ? '<div class="small mut">Group with ' + esc(r.parent_first) + ' ' + esc(r.parent_last) + ' <span class="ck-tok">#' + esc(r.parent_token) + '</span></div>' : '';
-        var id = r.has_licence ? '<span class="tag g">' + ico('ok') + ' Attached</span>' : '<span class="tag r">' + ico('alert') + ' Missing</span>';
+        var id = r.has_licence ? '<span class="tag g">' + ico('ok') + ' Front + back</span>'
+          : r.has_front ? '<span class="tag w">' + ico('alert') + ' Front only</span>'
+          : r.has_back ? '<span class="tag w">' + ico('alert') + ' Back only</span>'
+          : '<span class="tag r">' + ico('alert') + ' Missing</span>';
         return '<tr>' +
           '<td><span class="ck-tok">#' + esc(r.token || 'N/A') + '</span></td>' +
-          '<td><b>' + esc(r.first_name) + ' ' + esc(r.last_name) + '</b>' + (!r.is_primary ? ' <span class="tag">Family</span>' : '') + conn + '</td>' +
+          '<td><b>' + esc(r.first_name) + ' ' + esc(r.last_name) + '</b>' + (!r.is_primary ? ' <span class="tag">Family</span>' : '') + (r.notes_count ? ' <span class="tag" title="Notes">' + esc(r.notes_count) + ' note' + (+r.notes_count === 1 ? '' : 's') + '</span>' : '') + conn + '</td>' +
           '<td class="small mut">' + esc(r.family_rel || (r.is_primary ? 'Primary contact' : 'Relative')) + '</td>' +
           '<td class="small">' + esc(r.phone || r.email || '--') + '</td>' +
           '<td>' + id + '</td>' +
@@ -221,7 +229,7 @@
     var s = JSON.stringify(j.rows);
     state.rows = j.rows || [];
     if (force || s !== sig.rows) {
-      if (force || (!editing() && !isModalOpen())) { sig.rows = s; renderRoster(); }
+      if (force || (!editing() && !isModalOpen())) { sig.rows = s; renderAttendees(); }
     }
   }
   async function loadMovements(force) {
@@ -255,13 +263,13 @@
 
   function switchTab(tab) {
     state.tab = tab;
-    ['roster', 'movements', 'links'].forEach(function (t) {
+    ['attendees', 'movements', 'links'].forEach(function (t) {
       var b = $('admin-subtab-' + t);
       b.classList.toggle('on', t === tab);
       b.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
       setHidden($('admin-panel-' + t), t !== tab);
     });
-    setHidden($('admin-filters'), tab !== 'roster');
+    setHidden($('admin-filters'), tab !== 'attendees');
     loadAll(true).catch(function () {});
   }
 
@@ -309,25 +317,51 @@
       return '<div class="ck-fam"><span>' + esc(f.first_name) + ' ' + esc(f.last_name) + ' <span class="mut">(' + esc(f.family_rel || 'Relative') + ')</span></span><span class="ck-tok">#' + esc(f.token) + '</span></div>';
     }).join('') : '<span class="small mut">No family members attached</span>';
 
-    var lic = $('modal-det-licence');
-    if (g.has_licence) {
-      var src = '/api/checkin/guests/' + encodeURIComponent(g.id || id) + '/licence';
-      lic.innerHTML = '<a href="' + esc(src) + '" target="_blank" rel="noopener"><img src="' + esc(src) + '" alt="Driver\'s licence photo"></a>';
-      var img = lic.querySelector('img');
-      img.addEventListener('error', function () { lic.innerHTML = '<span class="bad-t small">Could not load the ID photo.</span>'; });
-    } else {
-      lic.innerHTML = '<div>' + ico('image') + '<div class="small">No ID photo uploaded</div></div>';
-    }
+    var gid = g.id || id;
+    $('modal-det-licence').innerHTML = ['front', 'back'].map(function (side) {
+      var has = side === 'front' ? g.has_front : g.has_back, label = side === 'front' ? 'Front' : 'Back';
+      var src = '/api/checkin/guests/' + encodeURIComponent(gid) + '/licence?side=' + side;
+      return '<figure class="ck-ph"><figcaption>' + label + '</figcaption>' + (has
+        ? '<img src="' + esc(src) + '" alt="Driver\'s licence ' + label.toLowerCase() + '" data-act="zoom" data-src="' + esc(src) + '" tabindex="0">'
+        : '<div class="ck-miss small">' + ico('image') + '<div>' + label + ' missing</div></div>') + '</figure>';
+    }).join('');
+    renderNotes(j.notes);
 
     setHidden($('modal-guest-details'), false);
     document.body.style.overflow = 'hidden';
     var cb = $('modal-guest-details').querySelector('.ck-x'); if (cb) cb.focus();
   }
+  function renderNotes(notes) {
+    var el = $('modal-det-notes');
+    if (!el) return;
+    el.innerHTML = (notes && notes.length) ? notes.map(function (n) {
+      return '<div class="ck-note"><div class="hd"><b>' + esc(n.author_name || 'Staff') + '</b><span class="mut small">' + esc(localDT(n.created_at)) + '</span>' +
+        '<button type="button" class="b sm d" data-act="del-note" data-note="' + esc(n.id) + '" aria-label="Delete note">Delete</button></div>' +
+        '<div class="bd">' + esc(n.body) + '</div></div>';
+    }).join('') : '<span class="small mut">No notes yet.</span>';
+  }
+  async function addNote() {
+    var ta = $('modal-note-input'), body = ta.value.trim();
+    if (!detailId || !body) return;
+    try { var j = await api('POST', '/api/checkin/guests/' + encodeURIComponent(detailId) + '/notes', { body: body }); ta.value = ''; renderNotes(j.notes); loadAll(true).catch(function () {}); }
+    catch (e) { if (e.message !== 'Signed out') alert('Could not add note: ' + e.message); }
+  }
+  async function delNote(noteId) {
+    if (!detailId || !confirm('Delete this note?')) return;
+    try { await api('DELETE', '/api/checkin/guests/' + encodeURIComponent(detailId) + '/notes/' + encodeURIComponent(noteId)); }
+    catch (e) { if (e.message !== 'Signed out') alert('Could not delete note: ' + e.message); return; }
+    var id = detailId, j = await api('GET', '/api/checkin/guests/' + encodeURIComponent(id)).catch(function () { return null; });
+    if (j && detailId === id) renderNotes(j.notes);
+    loadAll(true).catch(function () {});
+  }
+  function zoom(src) { $('photo-zoom-img').setAttribute('src', src); setHidden($('photo-zoom'), false); }
+
   function closeDetails() {
     detailSeq++;
     detailId = null;
     setHidden($('modal-guest-details'), true);
     $('modal-det-licence').innerHTML = '';
+    setHidden($('photo-zoom'), true);
     document.body.style.overflow = '';
   }
   async function deleteGuest() {
@@ -382,16 +416,16 @@
     return '"' + s.replace(/"/g, '""') + '"';
   }
   function exportCsv() {
-    var head = ['Token', 'First', 'Last', 'Email', 'Phone', 'Status', 'Primary/Family', 'Relationship', 'Group with', 'Checked in', 'ID photo', 'Source', 'Created'];
+    var head = ['Token', 'First', 'Last', 'Email', 'Phone', 'Status', 'Primary/Family', 'Relationship', 'Group with', 'Checked in', 'ID photos', 'Source', 'Created'];
     var lines = [head].concat(state.rows.map(function (r) {
       return [r.token, r.first_name, r.last_name, r.email, r.phone, r.status, r.is_primary ? 'Primary' : 'Family', r.family_rel || '',
         r.parent_id && r.parent_first != null ? r.parent_first + ' ' + r.parent_last + ' (#' + r.parent_token + ')' : '',
-        r.checked_in ? 'Yes' : 'No', r.has_licence ? 'Yes' : 'No', r.source || '', r.created_at || ''];
+        r.checked_in ? 'Yes' : 'No', r.has_licence ? 'Front + back' : r.has_front ? 'Front only' : r.has_back ? 'Back only' : 'No', r.source || '', r.created_at || ''];
     })).map(function (row) { return row.map(csvCell).join(','); });
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'checkin-roster-' + new Date().toISOString().slice(0, 10) + '.csv';
+    a.download = 'attendees-' + new Date().toISOString().slice(0, 10) + '.csv';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
@@ -410,6 +444,9 @@
       case 'close-modal': closeDetails(); break;
       case 'toggle-voucher': setHidden($('modal-det-vouch-expansion'), !$('modal-det-vouch-expansion').hidden); break;
       case 'delete-guest': deleteGuest(); break;
+      case 'add-note': addNote(); break;
+      case 'del-note': delNote(d.note); break;
+      case 'zoom': zoom(d.src); break;
       case 'copy': copyText(d.url, b); break;
       case 'link-create': createLink(); break;
       case 'link-toggle':
@@ -426,24 +463,30 @@
   function onChange(e) {
     var t = e.target;
     if (t.getAttribute && t.getAttribute('data-chg') === 'status') changeStatus(t);
-    else if (t.id === 'admin-filter-status') renderRoster();
+    else if (t.id === 'admin-filter-status') renderAttendees();
     else if (t.id === 'admin-file-input') handleImport(t);
   }
-  function onKey(e) { if (e.key === 'Escape' && root && isModalOpen()) closeDetails(); }
+  function onKey(e) {
+    if (!root) return;
+    if (e.key === 'Escape' && !$('photo-zoom').hidden) { setHidden($('photo-zoom'), true); return; }
+    if (e.key === 'Escape' && isModalOpen()) closeDetails();
+    if (e.key === 'Enter' && e.target && e.target.getAttribute && e.target.getAttribute('data-act') === 'zoom') zoom(e.target.getAttribute('data-src'));
+  }
   function onBackdrop(e) { if (e.target === e.currentTarget) closeDetails(); }
   function listen(target, type, fn) { target.addEventListener(type, fn); bound.push([target, type, fn]); }
 
   function mount(el) {
     if (root) unmount();
     root = el;
-    state = { rows: [], movements: [], links: [], tab: 'roster' };
+    state = { rows: [], movements: [], links: [], tab: 'attendees' };
     sig = { rows: '', movements: '', links: '' };
     detailId = null; detailSeq = 0; polling = false;
     root.innerHTML = TEMPLATE;
     listen(root, 'click', onClick);
     listen(root, 'change', onChange);
-    listen($('admin-search-input'), 'input', renderRoster);
+    listen($('admin-search-input'), 'input', renderAttendees);
     listen($('modal-guest-details'), 'click', onBackdrop);
+    listen($('photo-zoom'), 'click', function () { setHidden($('photo-zoom'), true); });
     listen(document, 'keydown', onKey);
     timer = setInterval(poll, 3000);
     loadAll(true).catch(function (e) {

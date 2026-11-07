@@ -9,7 +9,8 @@
   var MAX_BYTES = 8 * 1024 * 1024;
   var STEPS = ['step-1-form', 'step-licence', 'step-more', 'step-family', 'result-approved', 'result-conditional', 'result-review', 'result-received', 'result-family-done', 'result-expired'];
   var REL_OPTIONS = [['Kid', 'Kid / Child'], ['Spouse', 'Spouse / Partner'], ['Parent', 'Parent'], ['Uncle/Aunt', 'Uncle / Aunt'], ['Relative', 'Relative']];
-  var INP = 'w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition';
+  var INPB = 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-2.5 sm:py-1.5 text-base sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 transition';
+  var INP = 'w-full ' + INPB;
 
   var licH = { front: null, back: null, tf: '', tb: '' };   // licence page holder
   var meH = { front: null, back: null, tf: '', tb: '' };    // applicant's own licence on the more-info page
@@ -104,11 +105,15 @@
   function boxHtml(key, side, h) {
     var file = h[side], thumb = h[side === 'front' ? 'tf' : 'tb'], id = 'f-' + key + '-' + side;
     var cls = file ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20' : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950';
-    return '<div><label for="' + id + '" class="' + cls + ' w-full hover:border-indigo-500 border border-dashed rounded-lg py-3 sm:py-2 px-3 flex items-center justify-center space-x-2 cursor-pointer transition">' +
+    return '<div>' + labelHtml(key, side, h) + '<input type="file" id="' + id + '" accept="image/*" data-box="' + key + '" data-side="' + side + '" class="sr-only"></div>';
+  }
+  function labelHtml(key, side, h) {
+    var file = h[side], thumb = h[side === 'front' ? 'tf' : 'tb'], id = 'f-' + key + '-' + side;
+    var cls = file ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20' : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950';
+    return '<label for="' + id + '" class="' + cls + ' w-full hover:border-indigo-500 border border-dashed rounded-lg py-3 sm:py-2 px-3 flex items-center justify-center space-x-2 cursor-pointer transition">' +
       '<i data-lucide="camera" class="w-5 h-5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400 flex-none"></i>' +
       (thumb ? '<img alt="" src="' + esc(thumb) + '" class="h-9 w-12 sm:h-7 sm:w-10 rounded object-cover flex-none border border-slate-300 dark:border-slate-700">' : '') +
-      '<span class="text-sm sm:text-xs text-slate-700 dark:text-slate-300 font-medium truncate">' + (file ? esc(SIDE_NAME[side] + ' attached: ' + file.name) : 'Licence ' + SIDE_NAME[side].toLowerCase() + ': take photo or select file') + '</span></label>' +
-      '<input type="file" id="' + id + '" accept="image/*" data-box="' + key + '" data-side="' + side + '" class="sr-only"></div>';
+      '<span class="text-sm sm:text-xs text-slate-700 dark:text-slate-300 font-medium truncate">' + (file ? esc(SIDE_NAME[side] + ' attached: ' + file.name) : 'Licence ' + SIDE_NAME[side].toLowerCase() + ': take photo or select file') + '</span></label>';
   }
   function boxesHtml(key, h) { return boxHtml(key, 'front', h) + boxHtml(key, 'back', h); }
   function renderSimpleBoxes() {
@@ -131,7 +136,7 @@
     $(errId).classList.add('hidden');
     h[side] = f || null; h[side === 'front' ? 'tf' : 'tb'] = '';
     rerenderBoxes(key);
-    if (f) makeThumb(f).then(function (url) { if (h[side] === f && url) { h[side === 'front' ? 'tf' : 'tb'] = url; rerenderBoxes(key); } });
+    if (f) makeThumb(f).then(function (url) { if (h[side] === f && url) { h[side === 'front' ? 'tf' : 'tb'] = url; var lb = document.querySelector('label[for="f-' + key + '-' + side + '"]'); if (lb) { lb.outerHTML = labelHtml(key, side, h); icons(); } } });
   }
   function rerenderBoxes(key) {
     if (key === 'lic' || key === 'me') renderSimpleBoxes(); else renderAllPeople();
@@ -153,9 +158,9 @@
       '<input type="text" data-i="' + i + '" data-k="fname" maxlength="60" aria-label="First name" placeholder="First Name" autocapitalize="words" value="' + esc(p.fname) + '" class="' + INP + '">' +
       '<input type="text" data-i="' + i + '" data-k="lname" maxlength="60" aria-label="Last name" placeholder="Last Name" autocapitalize="words" value="' + esc(p.lname) + '" class="' + INP + '"></div>' +
       '<div class="flex items-center gap-2">' +
-      '<select data-i="' + i + '" data-k="rel" aria-label="Relationship" class="' + INP + ' flex-1 min-w-0">' +
+      '<select data-i="' + i + '" data-k="rel" aria-label="Relationship" class="' + INPB + ' flex-1 min-w-0">' +
       REL_OPTIONS.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (p.rel === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>' +
-      (kid ? '<input type="number" inputmode="numeric" min="0" max="30" step="1" data-i="' + i + '" data-k="age" aria-label="Age" placeholder="Age" value="' + esc(p.age) + '" class="' + INP + ' w-20 flex-none">' : '') +
+      (kid ? '<input type="number" inputmode="numeric" min="0" max="30" step="1" data-i="' + i + '" data-k="age" aria-label="Age" placeholder="Age" value="' + esc(p.age) + '" class="' + INPB + ' w-20 flex-none">' : '') +
       '<button type="button" data-act="rm-person" data-i="' + i + '" class="text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 text-xs sm:text-[10px] font-bold px-2 py-2 sm:py-0.5 flex-none">Remove</button></div>' +
       '<div class="flex items-center gap-2 flex-wrap">' + lic + '</div>' +
       (p.open && !under18 ? '<div class="space-y-2 pt-1">' + boxesHtml(k, p) + '</div>' : '') + '</div>';
@@ -163,7 +168,8 @@
   function renderAllPeople() {
     var html = people.length ? people.map(personHtml).join('') :
       '<div class="text-center py-4 text-xs sm:text-[11px] text-slate-500 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">No one added. Tap "Add person" if others are coming with you.</div>';
-    ['people-more', 'people-family'].forEach(function (id) { $(id).innerHTML = html; });
+    $('people-more').innerHTML = isFamilyPage() ? '' : html;
+    $('people-family').innerHTML = isFamilyPage() ? html : '';
     icons();
   }
   function onPersonEdit(e) {
@@ -369,7 +375,7 @@
       case 'toggle-lic': if (people[i]) { people[i].open = !people[i].open; renderAllPeople(); } break;
       case 'submit-licence': submitLicence(); break;
       case 'submit-family': submitFamily(); break;
-      case 'goto-family': clearErrors(); people = []; addPerson(); show('step-family'); break;
+      case 'goto-family': clearErrors(); people = []; show('step-family'); addPerson(); break;
       case 'goto-approved': clearErrors(); show('result-approved'); break;
       case 'reset': resetForm(); break;
     }

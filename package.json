@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "wrangler d1 migrations apply csg --local && wrangler dev --local-upstream localhost:8787 --var BASE_URL:http://localhost:8787 --var ADMIN_EMAIL:admin@example.com",
     "typecheck": "tsc --noEmit",
+    "build:css": "tailwindcss -c tailwind.config.cjs -i checkin.tw.css -o public/checkin/checkin.css --minify",
     "db:migrate:local": "wrangler d1 migrations apply csg --local",
     "db:migrate:remote": "wrangler d1 migrations apply csg --remote",
     "db:new": "wrangler d1 migrations create csg",

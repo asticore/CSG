@@ -239,7 +239,7 @@ code.pwc{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;background:#e
 /* ===== mobile ===== */
 @media(max-width:700px){
   body{font-size:15px}
-  input,select,textarea{font-size:16px!important} /* stops iOS zooming into fields */
+  input:not(.ck *),select:not(.ck *),textarea:not(.ck *){font-size:16px!important} /* stops iOS zooming into fields (not in the dark check-in UIs, which style their own) */
   .b,button,nav button{min-height:40px}
   .b.sm{min-height:34px}
   header{padding-top:max(8px,env(safe-area-inset-top))}
@@ -263,3 +263,38 @@ code.pwc{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;background:#e
   .grid2{grid-template-columns:1fr!important}
   #toast{left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));max-width:none}
 }
+
+/* ===== grouped menus ===== */
+nav button .caret{width:12px;height:12px;stroke-width:2.4;margin-left:-1px;opacity:.8;transition:transform .15s}
+nav button.gbtn[aria-expanded=true] .caret{transform:rotate(180deg)}
+#navmenu{position:fixed;z-index:1700;min-width:190px;max-width:calc(100vw - 16px);background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:var(--sh-l);display:flex;flex-direction:column;gap:2px}
+#navmenu[hidden]{display:none}
+#navmenu button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:transparent;border:0;border-radius:8px;padding:9px 11px;font:inherit;font-size:14px;font-weight:600;color:var(--txt);cursor:pointer;min-height:40px}
+#navmenu button svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#navmenu button:hover,#navmenu button:focus-visible{background:var(--sky);outline:none}
+#navmenu button.on{background:var(--navy);color:#fff}
+
+/* ===== sign-in-as banner ===== */
+#imp{position:sticky;top:0;z-index:1600;background:#f59e0b;color:#3b2300;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:center;padding:7px 14px;font-size:13px;box-shadow:0 2px 8px rgba(59,35,0,.25)}
+#imp .b{background:#fff;border-color:#3b2300;color:#3b2300}
+header{top:var(--impH,0px)}
+
+/* ===== profile, training ===== */
+.pad{padding:14px}
+.card.pad{overflow:visible}
+h3.sh{margin:18px 0 8px;font-size:16px}
+.pshift{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line);align-items:flex-start}
+.pshift:first-child{border-top:0;padding-top:0}
+.pshift .pd{flex:0 0 56px;text-align:center;background:var(--soft);border-radius:10px;padding:6px 0;line-height:1.2}
+.pshift .pd b{display:block;font-size:20px}.pshift .pd span{font-size:11px;text-transform:uppercase;color:var(--mut)}
+.pshift .pi{flex:1;min-width:0}.pshift .pi div{font-size:13px;color:var(--mut)}.pshift .pi b{font-size:15px}
+.tq{border:1px solid var(--line);border-radius:var(--r-s);padding:8px 12px 10px;margin:0 0 10px;min-width:0}
+.tq legend{font-weight:600;padding:0 6px}
+.tq label,.trnread{display:flex;gap:8px;align-items:flex-start;padding:4px 0;cursor:pointer}
+.tq label input,.trnread input{margin-top:3px;flex:none}
+.tq.wrong{border-color:var(--bad);background:#fff5f5}
+.trnread{margin:12px 0 8px}
+.qb{border:1px solid var(--line);border-radius:var(--r-s);padding:10px;margin-bottom:10px;background:#fafbfe}
+.optrow{display:flex;gap:6px;align-items:center;margin:4px 0}
+.optrow input:not([type=radio]){flex:1;min-width:0}
+.ckhost{min-width:0}

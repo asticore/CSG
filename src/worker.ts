@@ -290,7 +290,7 @@ app.get('*', async (c) => {
   if (!u || u.banned) return unauth();
   if (PORTAL_PATHS.has(path)) return serve(c, '/index.html'); // app.js opens the matching tab
   if (PAGE_ASSETS[path]) return !u.mustChangePassword && (await pagesFor(c.env, u)).has(PAGE_ASSETS[path]) ? serve(c, path) : c.text('Not found', 404);
-  if (['/me.js', '/me.css', '/app.css'].includes(path)) return serve(c, path);
+  if (path === '/app.css') return serve(c, path);
   if (PORTAL_FILES(path)) return serve(c, path);
   return c.text('Not found', 404);
 });

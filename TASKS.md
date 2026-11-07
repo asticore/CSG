@@ -20,7 +20,12 @@ Open items to come back to. Tick them off (`[x]`) in the PR that finishes them.
 - [ ] After the event: export the roster, then delete guest records and ID photos you no longer need (privacy).
 - [ ] Optional: authenticator-app two-factor sign-in for admins (only if Cloudflare Access is not used).
 
+- [ ] Training: review the starter "Gate check-in basics" module and add your own modules (People -> Training (manage)).
+- [ ] Volunteers: create logins for everyone (People -> Logins -> Create logins for volunteers with an email). They start with Gate, My profile and Training only.
+- [ ] Optional: require training completion before a volunteer can use the Gate page.
+
 ## Done
+- [x] One portal for everyone: check-in admin and gate as tabs, dropdown menus, volunteer profile + training, owner "Sign in as".
 - [x] Event check-in system: public form at expiring /f/<random> links, gate page (/gate), admin console (/checkin).
 - [x] Portal live at https://csg.australianjews.com with Better Auth, D1, R2 backups.
 - [x] Security review and hardening (PR #4).

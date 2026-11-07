@@ -4165,7 +4165,7 @@ function paintStatus() {
   b.textContent = saveLabel();
 }
 const connectBanner = () => saveState === 'err' ? `<div class="note" style="background:#fdeaea;border-color:#f1b0b0"><b>Changes are not being saved.</b> ${esc(lastErr)} The portal keeps retrying - do not close this page. <button class="b sm p" data-act="retry">Retry now</button></div>` : '';
-function resetUI() { ui.perms = undefined; ui.oo = { q: '', view: 'upcoming', year: '' }; ui.sites = []; ui.q = ''; ui.mapFac = ''; ui.rv.f = { person: '', status: '', type: '', fac: '', q: '', nsOnly: false }; ui.rv.hide = false; ui.rv.ns = false; ui.users = null; ui.audit = null; }
+function resetUI() { ui.perms = undefined; ui.oo = { q: '', view: 'upcoming', year: '' }; ui.sites = []; ui.q = ''; ui.mapFac = ''; ui.rv.f = { person: '', status: '', type: '', fac: '', q: '', nsOnly: false }; ui.rv.hide = false; ui.rv.ns = false; ui.users = null; ui.audit = null; ui.meData = undefined; ui.trn = undefined; ui.ta = undefined; ui.trnSel = {}; ui.trnRes = {}; }
 async function loadAll(quiet) {
   const j = await api('GET', '/api/data');
   db = normalize({ settings: j.settings, staff: j.staff, facilities: j.facilities, shifts: j.shifts });
@@ -4221,18 +4221,19 @@ async function signOut() {
 async function showData() {
   const m = modal(`<h2>Account &amp; backups</h2>
     <p><b>${esc(me.name)}</b> <span class="mut">${esc(me.email)}</span> <span class="tag">${me.role === 'admin' ? 'Administrator' : 'Volunteer'}</span></p>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="b" id="a_pw">Change password</button><button class="b d" id="a_out">Sign out</button></div>
-    <p class="small mut" style="margin-top:14px">Data is saved to the secure CSG database automatically. A full backup is also taken every night and the last 30 are kept.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${me.impersonating ? '' : '<button class="b" id="a_pw">Change password</button>'}<button class="b d" id="a_out">${me.impersonating ? 'Sign out completely' : 'Sign out'}</button></div>
+    ${canData() ? `<p class="small mut" style="margin-top:14px">Data is saved to the secure CSG database automatically. A full backup is also taken every night and the last 30 are kept.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="b" id="c_dl">Download backup file</button>
       <label class="b">Restore from backup file<input type="file" id="c_imp" accept=".json" hidden></label>
       <button class="b" id="c_now">Back up to server now</button>
     </div>
-    <div id="bk_list" class="small" style="margin-top:10px"></div>
+    <div id="bk_list" class="small" style="margin-top:10px"></div>` : ''}
     <div class="acts"><button class="b" id="c_x">Close</button></div>`);
   $('#c_x', m).onclick = closeModal;
-  $('#a_pw', m).onclick = () => pwModal(false);
+  if ($('#a_pw', m)) $('#a_pw', m).onclick = () => pwModal(false);
   $('#a_out', m).onclick = signOut;
+  if (!canData()) return;
   $('#c_dl', m).onclick = backupDownload;
   $('#c_imp', m).onchange = e => importBackup(e.target.files[0]);
   const list = async () => {
@@ -4286,7 +4287,8 @@ function viewUsers() {
       <td style="white-space:nowrap">${u.owner && !me.owner ? '<span class="mut small">Owner</span>' : `<button class="b sm" data-act="ureset" data-id="${esc(u.id)}">Reset password</button>
         ${self ? '' : `<button class="b sm" data-act="uban" data-id="${esc(u.id)}" data-v="${u.banned ? 0 : 1}">${u.banned ? 'Enable' : 'Disable'}</button>
         <button class="b sm" data-act="urole" data-id="${esc(u.id)}" data-v="${u.role === 'admin' ? 'user' : 'admin'}">${u.role === 'admin' ? 'Make volunteer' : 'Make admin'}</button>
-        <button class="b sm d" data-act="udel" data-id="${esc(u.id)}">Delete</button>`}`}</td></tr>`;
+        <button class="b sm d" data-act="udel" data-id="${esc(u.id)}">Delete</button>
+        ${me.owner && !u.banned ? `<button class="b sm" data-act="uimp" data-id="${esc(u.id)}" title="Use the portal as this person for up to 1 hour">Sign in as</button>` : ''}`}`}</td></tr>`;
   }).join('');
   const audit = ui.showAudit ? `<h3>Activity log (latest 150)</h3><div class="card" style="overflow:auto"><table><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th><th>Detail</th><th>IP</th></tr></thead><tbody>${(ui.audit || []).map(a => `<tr><td class="small">${esc(a.ts)}</td><td class="small">${esc(a.actor || '')}</td><td class="small">${esc(a.action)}</td><td class="small">${esc(a.detail || '')}</td><td class="small">${esc(a.ip || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Loading...</td></tr>'}</tbody></table></div>` : '';
   return `<h2>Logins <span class="mut small">(${ui.users.length})</span></h2>
@@ -4365,12 +4367,16 @@ async function staffResetBtn(o) {
 async function boot() {
   $('#view').innerHTML = '<p class="mut" style="padding:24px">Loading...</p>';
   try {
-    const s = await api('GET', '/api/session');
-    me = { ...s.user, pages: s.pages || [], owner: !!s.owner };
-    if (me.role !== 'admin') return location.replace('/');
+    const setMe = s => { me = { ...s.user, pages: s.pages || [], owner: !!s.owner, impersonating: !!s.impersonating }; };
+    setMe(await api('GET', '/api/session'));
     $('#whoami').textContent = me.name;
-    if (me.mustChangePassword) { await pwModal(true); }
-    await loadAll();
+    if (me.mustChangePassword) { await pwModal(true); setMe(await api('GET', '/api/session')); }
+    paintImp();
+    ui.tab = tabFromPath() || defaultTab();
+    try { history.replaceState({ tab: ui.tab }, '', pathFor(ui.tab)); } catch (e) {}
+    // Only people holding a roster-data page may load /api/data (it would 403 for everyone else).
+    if (canData()) await loadAll();
+    else { saveState = 'ok'; $('#status').hidden = true; render(); }
   } catch (e) {
     if (e.status !== 401) $('#view').innerHTML = `<div class="note" style="background:#fdeaea;border-color:#f1b0b0"><b>Could not load the portal.</b> ${esc(e.message)} <button class="b sm p" data-act="reload">Try again</button></div>`;
   }
@@ -5459,10 +5465,11 @@ function permCard() {
     const list = p.team ? everyone : others;
     const lab = x => esc(x.name) + (p.team && x.role !== 'admin' ? ' (volunteer)' : '');
     return `<tr><td><b>${esc(p.label)}</b></td><td><select data-chg="pgmode" data-page="${esc(p.key)}">
-      <option value="owner" ${a.mode === 'owner' ? 'selected' : ''}>Only me (owner)</option><option value="admins" ${a.mode === 'admins' ? 'selected' : ''}>All administrators</option>${p.team ? `<option value="all" ${a.mode === 'all' ? 'selected' : ''}>Everyone with a login</option>` : ''}<option value="selected" ${a.mode === 'selected' ? 'selected' : ''}>${p.team ? 'Selected people' : 'Selected administrators'}</option></select>
+      <option value="owner" ${a.mode === 'owner' ? 'selected' : ''}>Only me (owner)</option><option value="admins" ${a.mode === 'admins' ? 'selected' : ''}>All administrators</option>${p.team ? `<option value="all" ${a.mode === 'all' ? 'selected' : ''}>Everyone with a login (admins + volunteers)</option>` : ''}<option value="selected" ${a.mode === 'selected' ? 'selected' : ''}>${p.team ? 'Selected people' : 'Selected administrators'}</option></select>
       ${a.mode === 'selected' ? `<div class="checks" style="margin-top:6px">${list.map(x => `<label><input type="checkbox" data-chg="pguser" data-page="${esc(p.key)}" data-uid="${esc(x.id)}" ${a.users.includes(x.id) ? 'checked' : ''}> ${lab(x)}</label>`).join('') || `<span class="mut small">No other ${p.team ? 'people' : 'administrators'} yet.</span>`}</div>` : ''}</td></tr>`;
   }).join('');
-  return `<h3>Page permissions</h3><div class="card" style="padding:14px;overflow-x:auto"><p class="small mut" style="margin-top:0">Choose who can open each page. You (the owner) always see everything. Changes apply immediately, and the server enforces them: people without a page cannot load its data or use its features, and without <b>Volunteers</b> they only see names and rosters, not contact details or notes. Volunteers only ever see their own profile.</p>
+  return `<h3>Page permissions</h3><div class="card" style="padding:14px;overflow-x:auto"><p class="small mut" style="margin-top:0">Choose who can open each page. You (the owner) always see everything. Changes apply immediately, and the server enforces them: people without a page cannot load its data or use its features, and without <b>Volunteers</b> they only see names and rosters, not contact details or notes.</p>
+    <p class="small mut">Volunteers start with Gate, My profile and Training only.</p>
     <table><thead><tr><th>Page</th><th>Who can open it</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function viewSettings() {
@@ -5497,6 +5504,293 @@ function viewSettings() {
   <button class="b d" data-act="reset">Erase all data</button></div></div>`;
 }
 
+/* ============================ portal views: profile, training, check-in, navigation ============================ */
+const DATA_PAGES = ['roster', 'oneoff', 'staff', 'fac', 'map', 'hours', 'reviews', 'settings'];
+const canData = () => !!me && DATA_PAGES.some(k => me.pages.includes(k));
+const dmy = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
+const loadingHtml = t => `<h2>${esc(t)}</h2><p class="mut">Loading...</p>`;
+const errHtml = e => `<div class="note" style="background:#fdeaea;border-color:#f1b0b0"><b>Could not load.</b> ${esc(e)} <button class="b sm p" data-act="reload">Try again</button></div>`;
+
+/* ---- my profile ---- */
+async function loadMe() { try { ui.meData = await api('GET', '/api/me'); } catch (e) { ui.meData = { error: e.message }; } if (ui.tab === 'profile') render(); }
+function pwCard() {
+  if (me.impersonating) return '';
+  return `<h3 class="sh">Change password</h3><div class="card pad"><form id="pwf" data-form="pw" autocomplete="off"><div class="grid2">
+    <label class="full">Current password<input id="pw_0" type="password" autocomplete="current-password" required></label>
+    <label class="full">New password (12+ characters, upper and lower case, a number)<input id="pw_1" type="password" autocomplete="new-password" required></label>
+    <label class="full">Repeat new password<input id="pw_2" type="password" autocomplete="new-password" required></label></div>
+    <div class="bar" style="margin:14px 0 0"><button class="b p" type="submit">Save password</button><span id="pwm" class="small" role="alert"></span></div></form></div>`;
+}
+function pshift(s) {
+  const dt = parseD(s.date);
+  return `<div class="pshift"><div class="pd"><b>${dt.getDate()}</b><span>${esc(dt.toLocaleDateString('en-AU', { month: 'short' }))}</span></div>
+    <div class="pi"><b>${esc(s.shift.name)}</b><div>${esc(dt.toLocaleDateString('en-AU', { weekday: 'long' }))}${s.shift.start ? ' ' + esc(fmtTime(s.shift.start)) : ''}${s.shift.end ? ' - ' + esc(fmtTime(s.shift.end)) : ''}</div>
+    <div>${esc(s.facility.name)}${s.facility.address ? ' &middot; ' + esc(s.facility.address) : ''}</div></div>${s.status !== 'Planned' && s.status !== 'Completed' ? `<span class="tag r">${esc(s.status)}</span>` : ''}</div>`;
+}
+function viewProfile() {
+  if (ui.meData === undefined) { ui.meData = null; loadMe(); }
+  if (!ui.meData) return loadingHtml('My profile');
+  const d = ui.meData;
+  if (d.error) return '<h2>My profile</h2>' + errHtml(d.error);
+  const p = d.profile;
+  if (!p) return `<h2>My profile</h2><div class="card pad"><p style="margin:0">Your login is not linked to a volunteer profile yet.</p></div>${pwCard()}`;
+  const now = d.today, soon = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  const up = d.shifts.filter(s => s.date >= now && s.status !== 'No-show'), past = d.shifts.filter(s => s.date < now).reverse().slice(0, 8);
+  const lic = (p.skills || []).map(k => { const e = (p.expiry || {})[k]; const gone = e && e < now, sn = e && e <= soon; return `<span class="tag ${gone ? 'r' : sn ? 'w' : 'g'}">${esc(k)}${e ? ' (expires ' + esc(dmy(e)) + ')' : ''}</span>`; }).join('') || '<span class="mut">None recorded</span>';
+  const custom = (d.customFields || []).filter(f => (p.custom || {})[f.id]).map(f => `<b>${esc(f.label)}</b><span>${esc(p.custom[f.id])}</span>`).join('');
+  const em = p.emergency || {};
+  return `<h2>Hi ${esc(p.preferredName || String(p.name).split(' ')[0])}</h2>
+  <h3 class="sh">Your upcoming shifts</h3><div class="card pad">${up.length ? up.map(pshift).join('') : '<p class="mut" style="margin:0">No upcoming shifts booked.</p>'}</div>
+  <h3 class="sh">Your details</h3><div class="card pad"><form id="pf" data-form="pf" autocomplete="off"><div class="grid2">
+    <label>Mobile<input id="pf_ph" type="tel" value="${esc(p.phone)}" autocomplete="tel"></label>
+    <label>Preferred name<input id="pf_pn" value="${esc(p.preferredName)}"></label>
+    <label>Street address<input id="pf_ad" value="${esc(p.address)}" autocomplete="street-address"></label>
+    <label>Postcode<input id="pf_pc" inputmode="numeric" maxlength="4" value="${esc(p.postcode)}" autocomplete="postal-code"></label>
+    <b class="full" style="margin-top:6px">Emergency contact</b>
+    <label>Name<input id="pf_en" value="${esc(em.name)}"></label><label>Phone<input id="pf_ep" type="tel" value="${esc(em.phone)}"></label>
+    <label class="full">Relationship<input id="pf_er" value="${esc(em.relation)}"></label></div>
+    <div class="bar" style="margin:14px 0 0"><button class="b p" type="submit">Save my details</button><span id="pfm" class="small" role="alert"></span></div></form></div>
+  <h3 class="sh">On file</h3><div class="card pad"><div class="kv"><b>Name</b><span>${esc(p.name)}</span><b>Email</b><span>${esc(p.email)}</span><b>Suburb</b><span>${esc(p.suburb)}</span><b>Joined</b><span>${esc(p.joined ? dmy(p.joined) : '-')}</span>${custom}</div>
+    <div style="margin-top:10px">${(p.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+    <h3 style="margin:14px 0 6px">Licences &amp; qualifications</h3>${lic}
+    <p class="mut small" style="margin:10px 0 0">To change your name, email or qualifications, contact an administrator.</p></div>
+  ${past.length ? `<h3 class="sh">Recent shifts</h3><div class="card pad">${past.map(pshift).join('')}</div>` : ''}
+  ${pwCard()}`;
+}
+const setMsg = (id, text, ok) => { const m = $('#' + id); if (m) { m.textContent = text; m.style.color = ok ? 'var(--ok)' : 'var(--bad)'; } };
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('form[data-form]'); if (!f) return;
+  e.preventDefault();
+  if (f.dataset.form === 'pf') {
+    try {
+      const body = { phone: $('#pf_ph').value, preferredName: $('#pf_pn').value, address: $('#pf_ad').value, postcode: $('#pf_pc').value, emergency: { name: $('#pf_en').value, phone: $('#pf_ep').value, relation: $('#pf_er').value } };
+      await api('PATCH', '/api/me/profile', body);
+      Object.assign(ui.meData.profile, { phone: body.phone, preferredName: body.preferredName, address: body.address, postcode: body.postcode.replace(/\D/g, ''), emergency: body.emergency });
+      setMsg('pfm', 'Saved.', true); toast('Details saved');
+    } catch (err) { setMsg('pfm', err.message, false); }
+  } else if (f.dataset.form === 'pw') {
+    if ($('#pw_1').value !== $('#pw_2').value) return setMsg('pwm', 'The two new passwords do not match.', false);
+    try { await api('POST', '/api/me/password', { currentPassword: $('#pw_0').value, newPassword: $('#pw_1').value }); f.reset(); setMsg('pwm', 'Password changed.', true); toast('Password changed'); }
+    catch (err) { setMsg('pwm', err.message, false); }
+  }
+});
+
+/* ---- training (volunteer) ---- */
+async function loadTraining() { try { ui.trn = await api('GET', '/api/training'); } catch (e) { ui.trn = { error: e.message }; } if (ui.tab === 'training') render(); }
+function viewTraining() {
+  if (ui.trn === undefined) { ui.trn = null; loadTraining(); }
+  if (!ui.trn) return loadingHtml('Training');
+  const T = ui.trn;
+  if (T.error) return '<h2>Training</h2>' + errHtml(T.error);
+  ui.trnSel = ui.trnSel || {}; ui.trnRes = ui.trnRes || {};
+  const done = T.modules.filter(m => T.completed[m.id]).length;
+  const card = (m, mi) => {
+    const at = T.completed[m.id], sel = ui.trnSel[m.id] || { a: [], read: false }, res = ui.trnRes[m.id];
+    const paras = String(m.body || '').split(/\n\s*\n/).filter(x => x.trim()).map(x => `<p style="white-space:pre-line;margin:0 0 10px">${esc(x.trim())}</p>`).join('');
+    const vid = /^https:\/\//.test(m.video_url || '') ? `<p><a href="${esc(m.video_url)}" target="_blank" rel="noopener noreferrer">&#9654; Watch the video (opens in a new tab)</a></p>` : '';
+    let act = '';
+    if (!at && m.quiz.length) {
+      act = '<h4 style="margin:14px 0 6px">Quiz</h4>' + m.quiz.map((q, i) => `<fieldset class="tq ${res && res.wrong.includes(i) ? 'wrong' : ''}"><legend>${i + 1}. ${esc(q.q)}</legend>${q.options.map((o, oi) => `<label><input type="radio" name="tq_${mi}_${i}" data-chg="trnans" data-m="${esc(m.id)}" data-q="${i}" value="${oi}" ${sel.a[i] === oi ? 'checked' : ''}> ${esc(o)}</label>`).join('')}</fieldset>`).join('')
+        + (res ? `<p class="small" style="color:var(--bad);font-weight:600">${res.correct} of ${res.total} correct - try again</p>` : '') + `<button class="b p" data-act="trnsubmit" data-id="${esc(m.id)}">Submit</button>`;
+    } else if (!at) {
+      act = `<label class="trnread"><input type="checkbox" data-chg="trnread" data-m="${esc(m.id)}" ${sel.read ? 'checked' : ''}> I have read and understood this module</label><button class="b p" data-act="trnsubmit" data-id="${esc(m.id)}" ${sel.read ? '' : 'disabled'}>Mark complete</button>`;
+    }
+    return `<div class="card pad" style="margin-bottom:14px"><div class="bar" style="margin-bottom:8px"><h3 style="margin:0;flex:1 1 auto">${esc(m.title)}</h3>${at ? `<span class="tag g">Completed ${esc(dmy(at))}</span>` : '<span class="tag">Not started</span>'}</div>${paras}${vid}${act}</div>`;
+  };
+  return `<h2>Training</h2><p class="mut">${done} of ${T.modules.length} complete</p>${T.modules.map(card).join('') || '<div class="card pad"><p class="mut" style="margin:0">There is no training to complete right now.</p></div>'}`;
+}
+async function trnSubmit(id) {
+  const m = ui.trn.modules.find(x => x.id === id); if (!m) return;
+  const sel = (ui.trnSel || {})[id] || { a: [], read: false };
+  let answers = [];
+  if (m.quiz.length) { answers = m.quiz.map((q, i) => sel.a[i]); if (answers.some(a => a === undefined)) return toast('Answer every question first.'); }
+  else if (!sel.read) return;
+  try {
+    const r = await api('POST', `/api/training/${encodeURIComponent(id)}/complete`, { answers });
+    if (r.ok) { delete ui.trnRes[id]; ui.trn.completed[id] = new Date().toISOString().slice(0, 19).replace('T', ' '); toast('Module complete'); }
+    else ui.trnRes[id] = { wrong: r.wrong || [], correct: r.correct, total: r.total };
+    render();
+  } catch (e) { alert(e.message); }
+}
+
+/* ---- training (manage) ---- */
+async function loadTA() { try { ui.ta = await api('GET', '/api/training-admin'); } catch (e) { ui.ta = { error: e.message }; } if (ui.tab === 'training_admin') render(); }
+function viewTrainingAdmin() {
+  if (ui.ta === undefined) { ui.ta = null; loadTA(); }
+  if (!ui.ta) return loadingHtml('Training (manage)');
+  const T = ui.ta;
+  if (T.error) return '<h2>Training (manage)</h2>' + errHtml(T.error);
+  const flt = ui.taF || 'all', act = T.modules.filter(m => m.active);
+  const people = T.people.filter(p => flt === 'all' || (flt === 'admin' ? p.role === 'admin' : p.role !== 'admin'));
+  const comp = new Map(T.completions.map(c => [c.user_id + '|' + c.module_id, c.completed_at]));
+  const rows = people.map(p => {
+    const n = act.filter(m => comp.has(p.id + '|' + m.id)).length;
+    return `<tr><td><b>${esc(p.name)}</b>${p.banned ? ' <span class="tag r">Disabled</span>' : ''}<div class="small mut">${esc(p.email)}</div></td><td><span class="tag ${p.role === 'admin' ? 'g' : ''}">${p.role === 'admin' ? 'Administrator' : 'Volunteer'}</span></td>
+      ${T.modules.map(m => { const at = comp.get(p.id + '|' + m.id); return `<td style="white-space:nowrap">${at ? `<button class="b sm" data-act="tareset" data-m="${esc(m.id)}" data-u="${esc(p.id)}" title="Completed ${esc(dmy(at))} - click to reset">&#10003; ${esc(dmy(at))}</button>` : '<span class="mut">&mdash;</span>'}</td>`; }).join('')}
+      <td style="white-space:nowrap"><b>${n}/${act.length}</b></td></tr>`;
+  }).join('');
+  const mods = T.modules.map(m => `<tr><td>${esc(m.sort)}</td><td><b>${esc(m.title)}</b></td><td>${m.quiz.length ? m.quiz.length + ' question' + (m.quiz.length === 1 ? '' : 's') : '<span class="mut">read only</span>'}</td><td><span class="tag ${m.active ? 'g' : ''}">${m.active ? 'Active' : 'Hidden'}</span></td>
+    <td style="white-space:nowrap"><button class="b sm" data-act="taedit" data-id="${esc(m.id)}">Edit</button> <button class="b sm d" data-act="tadel" data-id="${esc(m.id)}">Delete</button></td></tr>`).join('');
+  return `<h2>Training (manage)</h2>
+  <div class="bar"><b>Progress</b><select data-chg="taf" aria-label="Show"><option value="all" ${flt === 'all' ? 'selected' : ''}>Everyone</option><option value="user" ${flt === 'user' ? 'selected' : ''}>Volunteers</option><option value="admin" ${flt === 'admin' ? 'selected' : ''}>Administrators</option></select></div>
+  <div class="card"><table><thead><tr><th>Person</th><th>Access</th>${T.modules.map(m => `<th>${esc(m.title)}${m.active ? '' : ' (hidden)'}</th>`).join('')}<th>Done</th></tr></thead><tbody>${rows || `<tr><td colspan="${T.modules.length + 3}" class="mut">No people to show.</td></tr>`}</tbody></table></div>
+  <p class="small mut">Click a date to reset someone's completion (for example after you change a module). Done counts active modules only.</p>
+  <div class="bar" style="margin-top:18px"><h3 style="margin:0">Modules</h3><span class="sp"></span><button class="b p" data-act="taedit">+ Add module</button></div>
+  <div class="card"><table><thead><tr><th>Order</th><th>Title</th><th>Quiz</th><th>Status</th><th></th></tr></thead><tbody>${mods || '<tr><td colspan="5" class="mut">No modules yet.</td></tr>'}</tbody></table></div>`;
+}
+function taEdit(id) {
+  const ex = id ? ui.ta.modules.find(x => x.id === id) : null;
+  const Q = ex ? JSON.parse(JSON.stringify(ex.quiz)) : [];
+  const m = modal(`<h2>${ex ? 'Edit' : 'Add'} training module</h2>
+    <div class="grid2"><label class="full">Title<input id="tm_t" maxlength="120" value="${esc(ex ? ex.title : '')}"></label>
+    <label class="full">Content (leave a blank line between paragraphs)<textarea id="tm_b" rows="8" maxlength="20000">${esc(ex ? ex.body : '')}</textarea></label>
+    <label class="full">Video link (optional, must start with https://)<input id="tm_v" maxlength="500" value="${esc(ex && ex.video_url ? ex.video_url : '')}"></label>
+    <label>Order (lowest first)<input id="tm_s" type="number" value="${esc(ex ? ex.sort : (ui.ta.modules.length + 1))}"></label>
+    <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:14px;justify-content:flex-start"><input type="checkbox" id="tm_a" ${!ex || ex.active ? 'checked' : ''}> Active (people can see it)</label></div>
+    <h3>Quiz (optional)</h3><div id="tm_q"></div><button class="b sm" type="button" data-k="addq">+ Add question</button>
+    <div class="acts"><button class="b" id="tm_x" type="button">Cancel</button><button class="b p" id="tm_ok" type="button">Save module</button></div>`, true);
+  const paint = () => {
+    $('#tm_q', m).innerHTML = Q.map((q, i) => `<div class="qb"><label class="fld">Question ${i + 1}<input data-k="q" data-qi="${i}" maxlength="300" value="${esc(q.q)}"></label>
+      <div class="small mut" style="margin:6px 0 2px">Options - select the correct answer</div>
+      ${q.options.map((o, oi) => `<div class="optrow"><input type="radio" name="ans_${i}" data-k="ans" data-qi="${i}" data-oi="${oi}" aria-label="Correct answer" ${q.answer === oi ? 'checked' : ''}><input data-k="opt" data-qi="${i}" data-oi="${oi}" maxlength="200" placeholder="Option ${oi + 1}" aria-label="Option ${oi + 1}" value="${esc(o)}"><button type="button" class="b sm d" data-k="rmopt" data-qi="${i}" data-oi="${oi}" aria-label="Remove option" ${q.options.length <= 2 ? 'disabled' : ''}>&times;</button></div>`).join('')}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button type="button" class="b sm" data-k="addopt" data-qi="${i}" ${q.options.length >= 6 ? 'disabled' : ''}>+ Add option</button><button type="button" class="b sm d" data-k="rmq" data-qi="${i}">Remove question</button></div></div>`).join('') || '<p class="mut small">No questions: people just tick "I have read and understood".</p>';
+  };
+  paint();
+  m.addEventListener('input', e => { const t = e.target, k = t.dataset.k; if (k === 'q') Q[+t.dataset.qi].q = t.value; else if (k === 'opt') Q[+t.dataset.qi].options[+t.dataset.oi] = t.value; });
+  m.addEventListener('click', e => {
+    const t = e.target.closest('[data-k]'); if (!t) return;
+    const k = t.dataset.k, qi = +t.dataset.qi, oi = +t.dataset.oi;
+    if (k === 'ans') { Q[qi].answer = oi; return; }
+    if (k === 'addq') Q.push({ q: '', options: ['', ''], answer: 0 });
+    else if (k === 'rmq') Q.splice(qi, 1);
+    else if (k === 'addopt') { if (Q[qi].options.length < 6) Q[qi].options.push(''); }
+    else if (k === 'rmopt') { const q = Q[qi]; if (q.options.length > 2) { q.options.splice(oi, 1); if (q.answer === oi) q.answer = 0; else if (q.answer > oi) q.answer--; } }
+    else return;
+    paint();
+  });
+  $('#tm_x', m).onclick = closeModal;
+  $('#tm_ok', m).onclick = async () => {
+    const title = $('#tm_t', m).value.trim(); if (!title) return alert('Enter a title.');
+    const video = $('#tm_v', m).value.trim(); if (video && !/^https:\/\/\S+$/.test(video)) return alert('The video link must start with https://');
+    const quiz = [];
+    for (let i = 0; i < Q.length; i++) {
+      const q = Q[i], text = q.q.trim(), opts = q.options.map(o => o.trim());
+      if (!text) return alert(`Question ${i + 1} needs some text (or remove it).`);
+      if (!opts[q.answer]) return alert(`Question ${i + 1}: select a correct answer that is not blank.`);
+      const keep = opts.map((o, k) => k).filter(k => opts[k]);
+      if (keep.length < 2) return alert(`Question ${i + 1} needs at least 2 options.`);
+      quiz.push({ q: text, options: keep.map(k => opts[k]), answer: keep.indexOf(q.answer) });
+    }
+    try {
+      await api('POST', '/api/training-admin', { id: ex ? ex.id : undefined, title, body: $('#tm_b', m).value, video_url: video, sort: Number($('#tm_s', m).value) || 0, active: $('#tm_a', m).checked, quiz });
+      closeModal(); toast('Module saved'); loadTA();
+    } catch (e) { alert(e.message); }
+  };
+}
+
+/* ---- event check-in (admin console + gate) mounted inside the portal ---- */
+const CK = { checkin: { mod: 'CSGCheckinAdmin', src: '/checkin/admin.js', pre: ['/checkin/xlsx.full.min.js'] }, gate: { mod: 'CSGGate', src: '/checkin/gate.js', pre: [] } };
+let ckCur = null; const ckScripts = {};
+const loadScript = src => ckScripts[src] || (ckScripts[src] = new Promise((res, rej) => {
+  const s = document.createElement('script'); s.src = src; s.onload = res;
+  s.onerror = () => { delete ckScripts[src]; rej(new Error('Could not load ' + src)); };
+  document.head.appendChild(s);
+}));
+function ckUnmount() { if (!ckCur) return; try { window[CK[ckCur.tab].mod].unmount(); } catch (e) {} ckCur.host.remove(); ckCur = null; }
+// render() rebuilds #view every time; the mounted check-in UI lives in a host element that is detached and re-attached
+// instead, so a background re-render never destroys it mid-poll.
+function syncCk() {
+  const v = $('#view');
+  if (!CK[ui.tab]) return ckUnmount();
+  if (ckCur && ckCur.tab === ui.tab) { v.appendChild(ckCur.host); return; }
+  ckUnmount();
+  const host = document.createElement('div'); host.className = 'ckhost'; host.innerHTML = '<p class="mut">Loading...</p>'; v.appendChild(host);
+  const cur = ckCur = { tab: ui.tab, host }, c = CK[ui.tab];
+  Promise.all([loadScript('/checkin/lucide.min.js')].concat(c.pre.map(loadScript))).then(() => loadScript(c.src)).then(() => {
+    if (ckCur !== cur) return;
+    host.innerHTML = '';
+    window[c.mod].mount(host);
+  }).catch(e => { if (ckCur === cur) host.innerHTML = errHtml(e.message); });
+}
+
+/* ---- navigation: grouped menus, URLs, sign-in-as banner ---- */
+const TAB_PATH = { gate: '/gate', checkin: '/checkin', training: '/training', profile: '/profile' };
+const pathFor = k => TAB_PATH[k] || '/';
+const tabFromPath = () => { const k = { '/gate': 'gate', '/checkin': 'checkin', '/training': 'training', '/profile': 'profile', '/me': 'profile' }[location.pathname.replace(/\/+$/, '') || '/']; return k && allowedTab(k) ? k : null; };
+const defaultTab = () => allowedTab('roster') ? 'roster' : allowedTab('profile') ? 'profile' : (TABS.find(([k]) => allowedTab(k)) || ['roster'])[0];
+function goTab(k) {
+  ui.tab = k;
+  const p = pathFor(k);
+  try { if (location.pathname !== p) history.pushState({ tab: k }, '', p); else history.replaceState({ tab: k }, '', p); } catch (e) {}
+  render();
+}
+window.addEventListener('popstate', e => {
+  if (!me) return;
+  closeModal();
+  ui.tab = e.state && allowedTab(e.state.tab) ? e.state.tab : (tabFromPath() || defaultTab());
+  render();
+});
+const NAV = [
+  { id: 'roster', label: 'Roster', items: ['roster', 'oneoff'] },
+  { id: 'people', label: 'People', items: ['staff', 'users', 'training_admin'] },
+  { id: 'places', label: 'Places', items: ['fac', 'map'] },
+  { id: 'reports', label: 'Reports', items: ['hours', 'reviews'] },
+  { id: 'event', label: 'Event', items: ['checkin', 'gate'] },
+  { id: 'me', label: 'Me', items: ['profile', 'training'] },
+  { id: 'labs', items: ['labs'] },
+  { id: 'settings', items: ['settings'] },
+];
+const tabIcon = k => `<svg viewBox="0 0 24 24">${TAB_ICONS[k] || ''}</svg>`;
+function navHtml() {
+  return NAV.map(g => {
+    const its = g.items.filter(allowedTab);
+    if (!its.length) return '';
+    if (its.length === 1) { const k = its[0]; return `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${tabIcon(k)}${esc(TAB_LABEL[k])}</button>`; }
+    return `<button class="gbtn ${its.includes(ui.tab) ? 'on' : ''}" data-act="grp" data-g="${g.id}" aria-haspopup="true" aria-expanded="false" aria-controls="navmenu">${tabIcon(its[0])}${esc(g.label)}<svg class="caret" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>`;
+  }).join('');
+}
+let menuBtn = null;
+function closeMenu(refocus) {
+  const mn = $('#navmenu'); if (mn) { mn.hidden = true; mn.innerHTML = ''; }
+  const b = menuBtn; menuBtn = null;
+  if (b) { b.setAttribute('aria-expanded', 'false'); if (refocus) b.focus(); }
+}
+function openMenu(btn, focusFirst) {
+  const g = NAV.find(x => x.id === btn.dataset.g); if (!g) return;
+  closeMenu();
+  let mn = $('#navmenu');
+  if (!mn) {
+    mn = document.createElement('div'); mn.id = 'navmenu'; mn.setAttribute('role', 'menu'); mn.hidden = true; document.body.appendChild(mn);
+    mn.addEventListener('focusout', e => { if (menuBtn && !mn.contains(e.relatedTarget) && e.relatedTarget !== menuBtn) closeMenu(); });
+  }
+  mn.innerHTML = g.items.filter(allowedTab).map(k => `<button role="menuitem" class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${tabIcon(k)}${esc(TAB_LABEL[k])}</button>`).join('');
+  mn.hidden = false; menuBtn = btn; btn.setAttribute('aria-expanded', 'true');
+  const r = btn.getBoundingClientRect();
+  mn.style.top = Math.round(r.bottom + 4) + 'px';
+  mn.style.left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - mn.offsetWidth - 8)) + 'px';
+  if (focusFirst) mn.querySelector('button').focus();
+}
+document.addEventListener('click', e => { if (menuBtn && !e.target.closest('#navmenu') && !e.target.closest('.gbtn')) closeMenu(); });
+document.addEventListener('keydown', e => {
+  const mn = $('#navmenu');
+  if (menuBtn && e.key === 'Escape') { e.preventDefault(); closeMenu(true); return; }
+  if (menuBtn && mn && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') && (mn.contains(document.activeElement) || document.activeElement === menuBtn)) {
+    e.preventDefault();
+    const items = [...mn.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+    items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length].focus();
+  } else if (!menuBtn && e.key === 'ArrowDown' && document.activeElement && document.activeElement.classList.contains('gbtn')) { e.preventDefault(); openMenu(document.activeElement, true); }
+});
+window.addEventListener('resize', () => { closeMenu(); paintImpH(); });
+window.addEventListener('scroll', () => { if (menuBtn) closeMenu(); }, { passive: true });
+function paintImpH() { const b = $('#imp'); if (b) document.documentElement.style.setProperty('--impH', b.offsetHeight + 'px'); }
+function paintImp() {
+  let b = $('#imp');
+  if (!me || !me.impersonating) { if (b) b.remove(); document.documentElement.style.removeProperty('--impH'); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'imp'; b.setAttribute('role', 'status'); document.body.insertBefore(b, document.body.firstChild); }
+  b.innerHTML = `<span>Signed in as <b>${esc(me.name)}</b> (viewing as owner)</span><button class="b sm" data-act="impstop">Return to my account</button>`;
+  paintImpH();
+}
+
 /* ============================ render + events ============================ */
 const TAB_ICONS = {
   roster: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -5508,19 +5802,27 @@ const TAB_ICONS = {
   reviews: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   users: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3M12 14v3"/>',
   labs: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/>',
+  profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7"/>',
+  training: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/>',
+  training_admin: '<path d="M4 4h12a3 3 0 013 3v13H7a3 3 0 01-3-3z"/><path d="M8 9h7M8 13h5"/>',
   checkin: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>',
   gate: '<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
-const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['checkin', 'Event check-in'], ['gate', 'Gate'], ['settings', 'Settings']];
+const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
+const TAB_LABEL = Object.fromEntries(TABS);
 const allowedTab = k => !!me && (me.pages || []).includes(k);
 function render() {
   syncActive();
   destroyMap();
-  if (me && !allowedTab(ui.tab)) ui.tab = (TABS.find(([k]) => allowedTab(k)) || [ui.tab])[0];
-  $('#nav').innerHTML = TABS.filter(([k]) => allowedTab(k)).map(([k, n]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"><svg viewBox="0 0 24 24">${TAB_ICONS[k] || ''}</svg>${n}</button>`).join('');
-  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings }[ui.tab];
+  closeMenu();
+  if (me && !allowedTab(ui.tab)) ui.tab = defaultTab();
+  if (ckCur) ckCur.host.remove();
+  if (me && !me.pages.length) { ckUnmount(); $('#nav').innerHTML = ''; $('#view').innerHTML = '<div class="note"><b>No pages yet.</b> You do not have access to any pages. Ask an administrator to give you access.</div>'; return; }
+  $('#nav').innerHTML = navHtml();
+  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '' }[ui.tab];
   $('#view').innerHTML = connectBanner() + v();
+  syncCk();
   const mn = document.querySelector('main'); if (mn) mn.classList.toggle('wide', ui.tab === 'roster');
   refreshSubList(); paintStatus();
   const q = $('#q'); if (q) q.addEventListener('input', e => { ui.q = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); });
@@ -5531,7 +5833,14 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const d = b.dataset;
   switch (d.act) {
-    case 'tab': if (d.tab === 'checkin' || d.tab === 'gate') { if (allowedTab(d.tab)) location.href = '/' + d.tab; } else if (allowedTab(d.tab)) { ui.tab = d.tab; render(); } break;
+    case 'tab': closeMenu(); if (allowedTab(d.tab)) goTab(d.tab); break;
+    case 'grp': if (menuBtn === b) closeMenu(); else openMenu(b, e.detail === 0); break;
+    case 'trnsubmit': trnSubmit(d.id); break;
+    case 'taedit': taEdit(d.id); break;
+    case 'tadel': { const m = ui.ta.modules.find(x => x.id === d.id); if (m && confirm(`Delete the module "${m.title}" and everyone's completion of it?`)) api('DELETE', `/api/training-admin/${encodeURIComponent(d.id)}`).then(() => { toast('Module deleted'); loadTA(); }).catch(err => alert(err.message)); break; }
+    case 'tareset': { const m = ui.ta.modules.find(x => x.id === d.m), p = ui.ta.people.find(x => x.id === d.u); if (m && p && confirm(`Reset completion of "${m.title}" for ${p.name}? They will need to complete it again.`)) api('DELETE', `/api/training-admin/${encodeURIComponent(d.m)}/completions/${encodeURIComponent(d.u)}`).then(() => { toast('Completion reset'); loadTA(); }).catch(err => alert(err.message)); break; }
+    case 'uimp': { const u = (ui.users || []).find(x => x.id === d.id); if (u && confirm(`Use the portal as ${u.name} for up to 1 hour?`)) flushSave().then(() => api('POST', '/api/impersonate', { userId: u.id })).then(() => { location.href = '/'; }).catch(err => alert(err.message)); break; }
+    case 'impstop': api('POST', '/api/impersonate/stop', {}).then(() => { location.href = '/'; }).catch(err => alert(err.message)); break;
     case 'wk': ui.week = d.n === '0' ? mondayOf(new Date()) : addDays(ui.week, 7 * +d.n); render(); break;
     case 'add': openPicker(d.fac, d.st); break;
     case 'cell': openCell(d.fac, d.st); break;
@@ -5575,6 +5884,9 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target.closest('[data-chg]'); if (!t) return;
   const d = t.dataset;
+  if (d.chg === 'trnans') { const s = ui.trnSel = ui.trnSel || {}; (s[d.m] = s[d.m] || { a: [], read: false }).a[+d.q] = +t.value; return; }
+  if (d.chg === 'trnread') { const s = ui.trnSel = ui.trnSel || {}; (s[d.m] = s[d.m] || { a: [], read: false }).read = t.checked; const bt = t.closest('.card').querySelector('[data-act=trnsubmit]'); if (bt) bt.disabled = !t.checked; return; }
+  if (d.chg === 'taf') { ui.taF = t.value; render(); return; }
   if (d.chg === 'pgmode' && ui.perms) { const a = ui.perms.access[d.page]; a.mode = t.value; if (a.mode !== 'selected') a.users = []; savePerm(d.page); render(); return; }
   if (d.chg === 'pguser' && ui.perms) { const a = ui.perms.access[d.page]; a.users = a.users.filter(x => x !== d.uid); if (t.checked) a.users.push(d.uid); savePerm(d.page); return; }
   if (d.chg === 'rvns') { ui.rv.ns = t.checked; render(); return; }

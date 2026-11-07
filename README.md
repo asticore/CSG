@@ -5,7 +5,7 @@ Runs on Cloudflare Workers at **https://csg.australianjews.com**.
 
 | Piece | What |
 |---|---|
-| Frontend | `public/` - static app (`app.js`, `me.js`, `login.js`), no build step |
+| Frontend | `public/` - static app (`app.js`, `login.js`, check-in modules in `checkin/`), no build step |
 | API | `src/` - Hono Worker (`worker.ts`), Better Auth for sign-in |
 | Database | Cloudflare D1 `csg` - schema in `migrations/` |
 | Files / backups | Cloudflare R2 bucket `csg` (nightly JSON backups, last 30 kept) |

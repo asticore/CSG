@@ -6,6 +6,7 @@ import { data } from './data';
 import { meRoutes, passwordRoute } from './me';
 import { runBackup } from './backup';
 import { isOwner, pagesFor } from './pages';
+import { checkinAdmin, cleanupPending, gate, isLiveLink, publicForm } from './checkin';
 import { audit, clearThrottle, clientIp, isEmail, nowIso, str, throttled } from './util';
 import { checkPasswordStrength, hashPassword, safeEqual } from './password';
 
@@ -66,7 +67,9 @@ app.use('/api/*', async (c, next) => {
 app.use('/api/*', async (c, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
     const len = Number(c.req.header('content-length') || 0);
-    const max = new URL(c.req.url).pathname === '/api/data' ? 4_100_000 : 20_000;
+    const path = new URL(c.req.url).pathname;
+    // 4 MB for data saves, 9 MB for the public form (ID photo), 20 KB elsewhere. The upload route re-checks the file itself.
+    const max = path === '/api/data' ? 4_100_000 : /^\/api\/public\/form\/[A-Za-z0-9]+\/lookup$/.test(path) ? 9_000_000 : 20_000;
     if (len > max) return c.json({ error: 'Payload too large' }, 413);
   }
   await next();
@@ -214,15 +217,23 @@ app.use('/api/admin/audit', needPage('users'));
 for (const p of ['/api/admin/backup', '/api/admin/backups', '/api/admin/backups/*', '/api/admin/pages']) app.use(p, needOwner); // backups hold everything
 app.get('/api/labs/ping', needUser, needReady, needAdmin, needPage('labs'), (c) => c.json({ ok: true })); // example guarded route for a future feature
 app.route('/api/me', me);
+// Event check-in: public form (no login, temporary link), gate team ('gate' page, any login), admin console ('checkin' page).
+app.route('/api/public/form', publicForm);
+app.use('/api/gate/*', needUser, needReady, withPages, needPage('gate'));
+app.route('/api/gate', gate);
+app.use('/api/checkin/*', needUser, needReady, needAdmin, needPage('checkin'));
+app.route('/api/checkin', checkinAdmin);
 app.route('/api/data', data);
 app.route('/api/admin', admin);
 app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
 /* ------------------------------ pages and static files ------------------------------ */
-const PUBLIC_FILES = new Set(['/login.js', '/auth.css', '/favicon.svg']);
+const PUBLIC_FILES = new Set(['/login.js', '/auth.css', '/favicon.svg', '/checkin/form.js', '/checkin/checkin.css', '/checkin/lucide.min.js']);
 const ADMIN_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
 // Scripts that belong to one page: served only to people allowed that page.
-const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs' };
+const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/xlsx.full.min.js': 'checkin', '/checkin/gate.js': 'gate' };
+// Pages behind a page permission (any role that holds it).
+const PAGE_ROUTES: Record<string, [string, string]> = { '/checkin': ['checkin', '/checkin/admin.html'], '/gate': ['gate', '/checkin/gate.html'] };
 const serve = (c: any, file: string) => c.env.ASSETS.fetch(new Request(new URL(file, c.req.url)));
 
 app.get('*', async (c) => {
@@ -230,16 +241,22 @@ app.get('*', async (c) => {
   if (PUBLIC_FILES.has(path)) return serve(c, path);
   if (path === '/login') return serve(c, '/login.html');
   if (path === '/setup') return (await userCount(c.env)) === 0 ? serve(c, '/setup.html') : c.notFound();
+  const fm = path.match(/^\/f\/([A-Za-z0-9]{24})$/);
+  if (fm) return (await isLiveLink(c.env, fm[1])) ? serve(c, '/checkin/form.html') : serve(c, '/checkin/expired.html');
   if (path === '/setup.js') return (await userCount(c.env)) === 0 ? serve(c, path) : c.notFound();
 
   const u = await sessionUser(c);
-  const unauth = () => (path === '/' ? c.redirect('/login') : c.text('Not found', 404));
+  const unauth = () => (path === '/' ? c.redirect('/login') : PAGE_ROUTES[path] ? c.redirect(`/login?next=${path}`) : c.text('Not found', 404));
   if (!u || u.banned) return unauth();
   if (path === '/') return serve(c, u.role === 'admin' ? '/index.html' : '/me.html');
   if (path === '/me') return serve(c, '/me.html');
+  if (PAGE_ROUTES[path] || PAGE_ASSETS[path]) {
+    const [page, file] = PAGE_ROUTES[path] || [PAGE_ASSETS[path], path];
+    if (!u.mustChangePassword && (await pagesFor(c.env, u)).has(page)) return serve(c, file);
+    return PAGE_ROUTES[path] ? c.redirect('/') : c.text('Not found', 404);
+  }
   if (['/me.js', '/me.css', '/app.css'].includes(path)) return serve(c, path);
   if (u.role === 'admin' && ADMIN_FILES(path)) return serve(c, path);
-  if (u.role === 'admin' && PAGE_ASSETS[path] && (await pagesFor(c.env, u)).has(PAGE_ASSETS[path])) return serve(c, path);
   return c.text('Not found', 404);
 });
 
@@ -253,6 +270,7 @@ export default {
   async scheduled(_evt: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
       (async () => {
+        await cleanupPending(env);
         const key = await runBackup(env);
         await audit(env, 'system', 'backup.nightly', key);
         // Housekeeping: old sign-in attempts and audit rows.

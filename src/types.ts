@@ -20,4 +20,4 @@ export interface AuthUser {
   mustChangePassword?: boolean | null;
 }
 
-export type AppEnv = { Bindings: Env; Variables: { user: AuthUser; pages: Set<string>; owner: boolean; impersonatedBy: string | null } };
+export type AppEnv = { Bindings: Env; Variables: { user: AuthUser; pages: Set<string>; owner: boolean; impersonatedBy: string | null; event: { id: string; name: string } } };

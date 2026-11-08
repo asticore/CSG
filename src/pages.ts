@@ -21,6 +21,7 @@ export const PAGES = [
   { key: 'settings', label: 'Settings' },
   { key: 'labs', label: 'Private (Labs)', team: true },
   { key: 'checkin', label: 'Event check-in: admin console', team: true },
+  { key: 'events', label: 'Events and shifts (create, assign roles)', team: true },
   { key: 'gate', label: 'Event check-in: gate (on-the-ground team)', team: true },
   { key: 'profile', label: 'My profile', team: true },
   { key: 'training', label: 'Training (complete modules)', team: true },

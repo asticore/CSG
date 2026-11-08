@@ -8,6 +8,7 @@ import { runBackup } from './backup';
 import { isOwner, pagesFor } from './pages';
 import { training, trainingAdmin } from './training';
 import { branding, serveLogo } from './branding';
+import { clock, events, gateEvent } from './events';
 import { checkinAdmin, cleanupPending, gate, isLiveLink, publicForm } from './checkin';
 import { actor, audit, clearThrottle, clientIp, isEmail, nowIso, str, throttled } from './util';
 import { checkPasswordStrength, hashPassword, safeEqual } from './password';
@@ -231,10 +232,22 @@ app.get('/api/labs/ping', needUser, needReady, needAdmin, needPage('labs'), (c) 
 app.route('/api/me', me);
 // Event check-in: public form (no login, temporary link), gate team ('gate' page, any login), admin console ('checkin' page).
 app.route('/api/public/form', publicForm);
-app.use('/api/gate/*', needUser, needReady, withPages, needPage('gate'));
+app.use('/api/gate/*', needUser, needReady, withPages, needPage('gate'), async (c, next) => {
+  // Volunteers can only use the gate for an event they are tagged to, from 6 hours before it starts.
+  const ev = await gateEvent(c, str(c.req.header('x-event-id'), 40));
+  if (typeof ev === 'string') return c.json({ error: ev, code: 'EVENT_REQUIRED' }, 403);
+  c.set('event', ev);
+  await next();
+});
 app.route('/api/gate', gate);
 app.use('/api/checkin/*', needUser, needReady, withPages, needPage('checkin'));
 app.route('/api/checkin', checkinAdmin);
+app.use('/api/events/*', needUser, needReady, withPages);
+app.use('/api/events', needUser, needReady, withPages);
+app.route('/api/events', events);
+app.use('/api/clock/*', needUser, needReady, withPages);
+app.use('/api/clock', needUser, needReady, withPages);
+app.route('/api/clock', clock);
 app.use('/api/branding/*', needUser, needReady, needAdmin, needPage('settings'));
 app.route('/api/branding', branding);
 app.use('/api/training/*', needUser, needReady, withPages, needPage('training'));
@@ -272,7 +285,7 @@ app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 const PUBLIC_FILES = new Set(['/theme.js', '/login.js', '/auth.css', '/favicon.svg', '/checkin/form.js', '/checkin/checkin.css', '/checkin/lucide.min.js']);
 // The portal shell is the same for every login; what each person sees is decided by their pages (server-enforced).
 const PORTAL_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
-const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me']);
+const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me', '/events']);
 // Scripts that belong to one page: served only to people allowed that page.
 const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/xlsx.full.min.js': 'checkin', '/checkin/gate.js': 'gate' };
 // Pages behind a page permission (any role that holds it).

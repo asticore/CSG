@@ -1,0 +1,68 @@
+/* Events tab + Gate redesign. Uses the portal tokens from app.css (light/dark). */
+.ev-root{min-width:0;max-width:1000px}
+.ev-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin-bottom:14px}
+.ev-bar h2{margin:0}.ev-bar .sp{flex:1}
+.ev-new{min-height:52px;font-size:17px!important;padding:10px 22px!important;border-radius:14px!important;display:inline-flex;align-items:center;gap:8px}
+.ev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.ev-card{display:flex;flex-direction:column;gap:8px;padding:16px;text-align:left;cursor:pointer;font:inherit;color:var(--txt);width:100%;transition:transform .15s,border-color .15s}
+.ev-card:hover{transform:translateY(-2px);border-color:var(--btn-hl)}
+.ev-card:focus-visible{outline:none;box-shadow:var(--ring)}
+.ev-card h3{margin:0;font-size:18px;color:var(--h2)}
+.ev-site{color:var(--mut);font-size:13px}
+.ev-when{font-weight:650;font-size:14px}
+.ev-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--tag-bg);color:var(--tag-t);align-self:flex-start}
+.ev-state.open{background:var(--g-bg);color:var(--g-t)}
+.ev-state.ended{background:var(--soft);color:var(--mut)}
+.ev-dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.ev-holders{font-size:12.5px;color:var(--mut)}
+.ev-holders b{color:var(--txt);font-weight:650}
+.ev-empty{text-align:center;color:var(--mut);padding:36px 16px}
+.ev-back{margin-bottom:12px}
+.ev-sec{margin-top:18px}
+.ev-sec h3{margin:0 0 4px;font-size:17px;color:var(--h2)}
+.ev-help{font-size:13px;color:var(--mut);margin:0 0 10px}
+.ev-roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.ev-role{border:1px solid var(--line);border-radius:var(--r-s);padding:10px 12px;background:var(--card)}
+.ev-role .nm{font-weight:700;font-size:14px}
+.ev-role .ds{font-size:12px;color:var(--mut);margin:2px 0 6px}
+.ev-people{display:flex;flex-wrap:wrap;gap:4px}
+.ev-pick{max-height:170px;overflow:auto;border:1px solid var(--inp-line);border-radius:var(--r-s);background:var(--inp);padding:4px 8px}
+.ev-pick label{display:flex;gap:8px;align-items:center;padding:7px 2px;font-size:14px;color:var(--txt);cursor:pointer;min-height:36px}
+.ev-ta{width:100%;min-height:200px;font-size:14px;line-height:1.5}
+.ev-body{white-space:pre-wrap;word-break:break-word;font-size:14px}
+.ev-meta{font-size:12px;color:var(--mut);margin-top:6px}
+.ev-item{padding:12px 14px;border-top:1px solid var(--rline)}
+.ev-item:first-child{border-top:0}
+.ev-item .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+.ev-item .hd b{flex:1;min-width:0}
+.ev-gatebtn{min-height:52px;font-size:16px!important;border-radius:14px!important;display:inline-flex;align-items:center;gap:8px;justify-content:center}
+.ev-modal .fld{margin-bottom:10px}
+.ev-modal .fld input,.ev-modal .fld textarea{font-size:16px;font-weight:400;color:var(--txt)}
+.ev-modal .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ev-err{color:var(--bad);font-weight:600;font-size:13px;min-height:18px}
+@media(max-width:520px){.ev-modal .row2{grid-template-columns:1fr}.ev-new{width:100%;justify-content:center}.ev-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* ---- gate redesign ---- */
+.gt-event{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px 16px;margin-bottom:12px}
+.gt-event .info{flex:1 1 220px;min-width:0}
+.gt-event .nm{font-size:18px;font-weight:800;color:var(--h2);overflow:hidden;text-overflow:ellipsis}
+.gt-event .sub{font-size:13px;color:var(--mut)}
+.gt-event select{min-height:46px;font-size:16px;flex:1 1 220px;min-width:0}
+.gt-tabs{display:flex;gap:6px;margin-bottom:12px}
+.gt-tabs .seg{width:100%;max-width:420px}
+.gt-tabs .seg button{flex:1;min-height:46px;font-size:16px}
+.gt-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.gt-stats .ck-stat .n{font-size:38px}
+.ck-stat.bad .n{color:var(--bad)}
+.gt-rec{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--rline);border-left:5px solid transparent}
+.gt-rec:first-child{border-top-width:0}
+.gt-rec.in{border-left-color:var(--ok)}.gt-rec.out{border-left-color:var(--warn)}.gt-rec.den{border-left-color:var(--bad)}
+.gt-rec .who{flex:1;min-width:0}.gt-rec .who b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.gt-rec .t{font-size:12px;color:var(--mut)}
+.gt-find{display:flex;gap:8px;align-items:stretch}
+.gt-find .ck-search{max-width:none}
+.gt-find .b{min-height:54px;padding:0 22px;font-size:16px}
+.gt-find+.ck-results .ck-res{min-height:60px;padding:12px 4px;width:100%;background:transparent;border:0;border-top:1px solid var(--rline);font:inherit;color:inherit;text-align:left;cursor:pointer}
+.gt-empty{text-align:center;padding:40px 18px}
+.gt-empty h3{margin:0 0 8px;font-size:20px;color:var(--h2)}
+@media(max-width:700px){.gt-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.gt-stats .ck-stat .n{font-size:34px}}

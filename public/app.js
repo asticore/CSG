@@ -4805,7 +4805,8 @@ function rosterNew(view) {
     }
   }
   return `<h2>Roster</h2>
-    <div class="bar">${weekNav()}<button class="b" data-act="oneoff">+ Extra shift</button><button class="b" data-act="export" data-r="roster">Export to Excel</button>${rvSwitch()}</div>
+    ${rosterTopHtml()}
+    <div class="bar">${weekNav()}<button class="b" data-act="oneoff">+ Extra shift</button><button class="b" data-act="tab" data-tab="oneoff">Extra shifts</button><button class="b" data-act="export" data-r="roster">Export to Excel</button>${rvSwitch()}</div>
     <div class="bar">${filters}<span class="sp"></span><span class="tag ${filled >= needed && needed ? 'g' : 'w'}">${filled} of ${needed} places filled</span>${over ? `<span class="tag r">${over} over weekly cap</span>` : ''}</div>
     ${(!db.staff.length || !db.facilities.length) ? `<div class="note">${!db.facilities.length ? 'No facilities yet - add your sites on the <b>Facilities</b> tab. ' : ''}${!db.staff.length ? 'No volunteers yet - add people on the <b>Volunteers</b> tab.' : ''}</div>` : ''}
     ${body}`;
@@ -4827,6 +4828,94 @@ function openCell(facId, stId) {
   wire();
   m.addEventListener('change', e => { const t = e.target; if (t.dataset.chg !== 'status') return; e.stopPropagation(); const sh = db.shifts.find(x => x.id === t.dataset.id); if (sh) { sh.status = t.value; save(); repaint(); } }, true);
   m.addEventListener('click', e => { const b = e.target.closest('[data-act=rm]'); if (!b) return; e.stopPropagation(); const sh = db.shifts.find(x => x.id === b.dataset.id); if (!sh) return; if (sh.status === 'Completed' && !confirm('This shift is marked Completed. Remove it and its hours?')) return; db.shifts = db.shifts.filter(x => x.id !== sh.id); save(); repaint(); }, true);
+}
+/* ---- roster: this-year overview + clock in/out (shown on Roster and My profile) ---- */
+const clockDt = s => new Date(String(s).replace(' ', 'T'));
+const clockHm = ms => { const m = Math.max(0, Math.round(ms / 60000)); return Math.floor(m / 60) + 'h ' + pad(m % 60) + 'm'; };
+const clockTime = s => clockDt(s).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
+function yearStats() {
+  const y = String(new Date().getFullYear());
+  const out = { planned: 0, plannedH: 0, done: 0, doneH: 0, workers: 0, top: [] }, byStaff = {}, workers = new Set();
+  for (const sh of db.shifts) {
+    if (!sh.date || sh.date.slice(0, 4) !== y || sh.status === 'No-show') continue;
+    const st = shtById(sh.shiftId), h = st ? durH(st) : 0;
+    if (sh.status === 'Completed') { out.done++; out.doneH += h; workers.add(sh.staffId); byStaff[sh.staffId] = (byStaff[sh.staffId] || 0) + h; }
+    else { out.planned++; out.plannedH += h; }
+  }
+  out.workers = workers.size;
+  out.top = Object.entries(byStaff).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, h]) => ({ name: (stById(id) || {}).name || '(deleted)', h }));
+  return out;
+}
+function loadClockSummary() {
+  const c = ui.clockSum || (ui.clockSum = { at: 0, busy: false, data: null });
+  if (c.busy || Date.now() - c.at < 60000 || !(allowedTab("roster") || allowedTab("hours"))) return;
+  c.busy = true;
+  api('GET', '/api/clock/summary').then(d => { c.data = d; }).catch(e => { c.data = null; if (e.status !== 403) console.warn('clock summary', e.message); })
+    .finally(() => { c.busy = false; c.at = Date.now(); if (ui.tab === 'roster' && !document.querySelector('.overlay')) render(); });
+}
+function yearCardHtml() {
+  const s = yearStats(), sum = ui.clockSum || { data: null };
+  loadClockSummary();
+  const cs = sum.data && Array.isArray(sum.data.rows) ? sum.data.rows : null;
+  const clockedH = cs ? cs.reduce((a, r) => a + (+r.hours || 0), 0) : null, inNow = cs ? cs.filter(r => +r.open > 0).length : null;
+  return `<div class="card pad"><h3 style="margin:0 0 4px">This year</h3>
+    <div class="yr-stats">
+      <div><b>${fmtH(s.doneH)}h</b><span>Completed (${s.done} shift${s.done === 1 ? '' : 's'})</span></div>
+      <div><b>${fmtH(s.doneH + s.plannedH)}h</b><span>Rostered incl. planned (${s.done + s.planned} shifts)</span></div>
+      <div><b>${s.workers}</b><span>Volunteers who worked</span></div>
+      ${cs ? `<div><b>${fmtH(clockedH)}h</b><span>Clocked hours this year</span></div><div><b>${inNow}</b><span>${inNow === 1 ? 'person' : 'people'} clocked in now</span></div>` : ''}
+    </div>
+    <div class="small mut" style="margin-bottom:4px">Top volunteers by completed hours</div>
+    ${s.top.length ? `<table><tbody>${s.top.map((t, i) => `<tr><td>${i + 1}. ${esc(t.name)}</td><td style="text-align:right">${fmtH(t.h)}h</td></tr>`).join('')}</tbody></table>` : '<span class="mut small">No completed shifts this year yet.</span>'}
+  </div>`;
+}
+function loadClock() {
+  const c = ui.clock || (ui.clock = { at: 0, busy: false, data: null, err: '' });
+  if (c.busy || Date.now() - c.at < 60000) return;
+  c.busy = true;
+  api('GET', '/api/clock').then(d => { c.data = d; c.err = ''; }).catch(e => { c.err = e.message; })
+    .finally(() => { c.busy = false; c.at = Date.now(); if ((ui.tab === 'roster' || ui.tab === 'profile') && !document.querySelector('.overlay')) render(); });
+}
+function loadClockEvents() {
+  ui.clockEv = null;
+  api('GET', '/api/events').then(d => { ui.clockEv = Array.isArray(d) ? d : (d && Array.isArray(d.events) ? d.events : false); }).catch(() => { ui.clockEv = false; })
+    .finally(() => { if ((ui.tab === 'roster' || ui.tab === 'profile') && !document.querySelector('.overlay')) render(); });
+}
+function clockCardHtml() {
+  const c = ui.clock || (ui.clock = { at: 0, busy: false, data: null, err: '' });
+  if (ui.clockEv === undefined) loadClockEvents();
+  loadClock();
+  const head = '<h3 style="margin:0 0 8px">Clock in / out</h3>';
+  if (!c.data) return `<div class="card pad">${head}${c.err ? `<span class="mut small">Could not load clock: ${esc(c.err)}</span>` : '<span class="mut small">Loading...</span>'}</div>`;
+  const o = c.data.open, evs = Array.isArray(ui.clockEv) ? ui.clockEv : null;
+  const evSel = evs ? `<label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut);margin-bottom:8px">Event (optional)<select id="clockev" ${o ? 'disabled' : ''} style="max-width:320px"><option value="">No event</option>${evs.map(e => `<option value="${esc(e.id)}" ${o && o.event_id === e.id ? 'selected' : ''}>${esc(e.name || e.title || e.id)}</option>`).join('')}</select></label>` : '';
+  const status = o
+    ? `<p style="margin:0 0 10px">Clocked in since <b>${esc(clockTime(o.clock_in))}</b> (${esc(clockHm(Date.now() - clockDt(o.clock_in)))})</p>${evSel}<button class="b clk-out" data-act="clockout" ${c.busy ? 'disabled' : ''}>Clock out</button>`
+    : `<p class="mut" style="margin:0 0 10px">You are not clocked in.</p>${evSel}<button class="b clk-in" data-act="clockin" ${c.busy ? 'disabled' : ''}>Clock in</button>`;
+  const recent = (c.data.recent || []).slice(0, 5);
+  const rows = recent.map(r => {
+    const inD = clockDt(r.clock_in), dur = r.clock_out ? clockHm(clockDt(r.clock_out) - inD) : 'open';
+    return `<tr><td>${esc(inD.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }))}</td><td>${esc(clockTime(r.clock_in))}</td><td>${r.clock_out ? esc(clockTime(r.clock_out)) : '-'}</td><td>${esc(dur)}</td><td>${esc(r.event_name || '')}</td></tr>`;
+  }).join('');
+  return `<div class="card pad">${head}${status}
+    <p class="small" style="margin:12px 0 6px">Your hours this year: <b>${fmtH(+c.data.year_hours || 0)}</b></p>
+    ${rows ? `<table><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Duration</th><th>Event</th></tr></thead><tbody>${rows}</tbody></table>` : '<span class="mut small">No clock entries yet.</span>'}
+  </div>`;
+}
+async function clockAct(kind) {
+  const c = ui.clock; if (!c || c.busy) return;
+  const body = {}, sel = $('#clockev');
+  if (kind === 'clockin' && sel && sel.value) body.event_id = sel.value;
+  c.busy = true; render();
+  try {
+    await api('POST', kind === 'clockin' ? '/api/clock/in' : '/api/clock/out', body);
+    toast(kind === 'clockin' ? 'Clocked in' : 'Clocked out');
+    if (ui.clockSum) ui.clockSum.at = 0;
+    c.busy = false; c.at = 0; loadClock();
+  } catch (e) { c.busy = false; alert(e.message); render(); }
+}
+function rosterTopHtml() {
+  return `<div class="grid2" style="margin-bottom:12px;align-items:start">${clockCardHtml()}${yearCardHtml()}</div>`;
 }
 function viewRoster() {
   autoComplete();
@@ -4870,7 +4959,8 @@ function viewRoster() {
   const head1 = `<tr><th rowspan="2" class="facname">Facility</th>${days.map(x => `<th colspan="${x.n}" class="dayhd dstart">${esc(fmtDate(x.d))}</th>`).join('')}</tr>`;
   const head2 = `<tr>${sts.map(st => `<th class="shifthd${dayStart.has(st.id) ? ' dstart' : ''}">${esc(st.name)}${st.date ? ' <span class="tag">Extra</span>' : ''}<div class="small mut" style="font-weight:400">${fmtTime(st.start)}-${fmtTime(st.end)} (${fmtH(durH(st))}h)</div></th>`).join('')}</tr>`;
   return `<h2>Roster</h2>
-    <div class="bar">${weekNav()}<button class="b" data-act="oneoff">+ Extra shift</button><button class="b" data-act="export" data-r="roster">Export to Excel</button>${rvSwitch()}<details class="sitef"><summary class="b">${ui.sites.length ? 'Sites: ' + ui.sites.length + ' selected' : 'All sites'}</summary><div class="sitepanel"><div class="small"><a href="#" data-act="siteall">Show all</a></div>${allFacs.map(f => `<label><input type="checkbox" data-chg="sitef" data-id="${esc(f.id)}" ${ui.sites.includes(f.id) ? 'checked' : ''}> ${esc(f.name)}${f.temp ? ' [temp]' : ''}</label>`).join('') || '<span class="mut">No facilities</span>'}</div></details>
+    ${rosterTopHtml()}
+    <div class="bar">${weekNav()}<button class="b" data-act="oneoff">+ Extra shift</button><button class="b" data-act="tab" data-tab="oneoff">Extra shifts</button><button class="b" data-act="export" data-r="roster">Export to Excel</button>${rvSwitch()}<details class="sitef"><summary class="b">${ui.sites.length ? 'Sites: ' + ui.sites.length + ' selected' : 'All sites'}</summary><div class="sitepanel"><div class="small"><a href="#" data-act="siteall">Show all</a></div>${allFacs.map(f => `<label><input type="checkbox" data-chg="sitef" data-id="${esc(f.id)}" ${ui.sites.includes(f.id) ? 'checked' : ''}> ${esc(f.name)}${f.temp ? ' [temp]' : ''}</label>`).join('') || '<span class="mut">No facilities</span>'}</div></details>
     <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-chg="hideempty" ${hide ? 'checked' : ''}> Hide facilities with no shifts this week${hide && hidden ? ` (${hidden} hidden)` : ''}</label><span class="sp"></span><span class="tag ${filled >= needed && needed ? 'g' : 'w'}">${filled} of ${needed} places filled</span>${over ? `<span class="tag r">${over} over weekly cap</span>` : ''}</div>
     ${(!db.staff.length || !db.facilities.length) ? `<div class="note">${!db.facilities.length ? 'No facilities yet - add your sites on the <b>Facilities</b> tab. ' : ''}${!db.staff.length ? 'No volunteers yet - add people on the <b>Volunteers</b> tab.' : ''}</div>` : ''}
     <div class="card rost"><table class="rtab" style="min-width:${(sts.length * 160 + 150)}px"><thead>${head1}${head2}</thead><tbody>${rows || `<tr><td colspan="${sts.length + 1}" class="mut">${hide && hidden ? 'No facility has a shift this week.' : 'No facilities yet.'}</td></tr>`}</tbody></table></div>`;
@@ -5542,6 +5632,7 @@ function viewProfile() {
   const custom = (d.customFields || []).filter(f => (p.custom || {})[f.id]).map(f => `<b>${esc(f.label)}</b><span>${esc(p.custom[f.id])}</span>`).join('');
   const em = p.emergency || {};
   return `<h2>Hi ${esc(p.preferredName || String(p.name).split(' ')[0])}</h2>
+  <div style="margin-bottom:12px">${clockCardHtml()}</div>
   <h3 class="sh">Your upcoming shifts</h3><div class="card pad">${up.length ? up.map(pshift).join('') : '<p class="mut" style="margin:0">No upcoming shifts booked.</p>'}</div>
   <h3 class="sh">Your details</h3><div class="card pad"><form id="pf" data-form="pf" autocomplete="off"><div class="grid2">
     <label>Mobile<input id="pf_ph" type="tel" value="${esc(p.phone)}" autocomplete="tel"></label>
@@ -5691,7 +5782,7 @@ function taEdit(id) {
 }
 
 /* ---- event check-in (admin console + gate) mounted inside the portal ---- */
-const CK = { checkin: { mod: 'CSGCheckinAdmin', src: '/checkin/admin.js', pre: ['/checkin/xlsx.full.min.js'] }, gate: { mod: 'CSGGate', src: '/checkin/gate.js', pre: [] } };
+const CK = { checkin: { mod: 'CSGCheckinAdmin', src: '/checkin/admin.js', pre: ['/checkin/xlsx.full.min.js'] }, gate: { mod: 'CSGGate', src: '/checkin/gate.js', pre: [] }, events: { mod: 'CSGEvents', src: '/vendor/csg-events.js', pre: [] } };
 let ckCur = null; const ckScripts = {};
 const loadScript = src => ckScripts[src] || (ckScripts[src] = new Promise((res, rej) => {
   const s = document.createElement('script'); s.src = src; s.onload = res;
@@ -5716,9 +5807,9 @@ function syncCk() {
 }
 
 /* ---- navigation: grouped menus, URLs, sign-in-as banner ---- */
-const TAB_PATH = { gate: '/gate', checkin: '/checkin', training: '/training', profile: '/profile' };
+const TAB_PATH = { events: '/events', gate: '/gate', checkin: '/checkin', training: '/training', profile: '/profile' };
 const pathFor = k => TAB_PATH[k] || '/';
-const tabFromPath = () => { const k = { '/gate': 'gate', '/checkin': 'checkin', '/training': 'training', '/profile': 'profile', '/me': 'profile' }[location.pathname.replace(/\/+$/, '') || '/']; return k && allowedTab(k) ? k : null; };
+const tabFromPath = () => { const k = { '/events': 'events', '/gate': 'gate', '/checkin': 'checkin', '/training': 'training', '/profile': 'profile', '/me': 'profile' }[location.pathname.replace(/\/+$/, '') || '/']; return k && allowedTab(k) ? k : null; };
 const defaultTab = () => allowedTab('roster') ? 'roster' : allowedTab('profile') ? 'profile' : (TABS.find(([k]) => allowedTab(k)) || ['roster'])[0];
 function goTab(k) {
   ui.tab = k;
@@ -5733,11 +5824,11 @@ window.addEventListener('popstate', e => {
   render();
 });
 const NAV = [
-  { id: 'roster', label: 'Roster', items: ['roster', 'oneoff'] },
+  { id: 'roster', label: 'Roster', items: ['roster'] },
   { id: 'people', label: 'People', items: ['staff', 'users', 'training_admin'] },
   { id: 'places', label: 'Places', items: ['fac', 'map'] },
   { id: 'reports', label: 'Reports', items: ['hours', 'reviews'] },
-  { id: 'event', label: 'Event', items: ['checkin', 'gate'] },
+  { id: 'event', label: 'Event', items: ['events', 'checkin', 'gate'] },
   { id: 'me', label: 'Me', items: ['profile', 'training'] },
   { id: 'labs', items: ['labs'] },
   { id: 'settings', items: ['settings'] },
@@ -5918,12 +6009,13 @@ const TAB_ICONS = {
   training: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/>',
   training_admin: '<path d="M4 4h12a3 3 0 013 3v13H7a3 3 0 01-3-3z"/><path d="M8 9h7M8 13h5"/>',
   checkin: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>',
+  events: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
   gate: '<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
-const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
+const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['events', 'Events'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
 const TAB_LABEL = Object.fromEntries(TABS);
-const allowedTab = k => !!me && (me.pages || []).includes(k);
+const allowedTab = k => !!me && ((me.pages || []).includes(k) || (k === 'events' && (me.pages || []).includes('gate')));
 function render() {
   syncActive();
   destroyMap();
@@ -5933,7 +6025,7 @@ function render() {
   if (me && !me.pages.length) { ckUnmount(); $('#nav').innerHTML = ''; paintDrawer(); $('#view').innerHTML = '<div class="note"><b>No pages yet.</b> You do not have access to any pages. Ask an administrator to give you access.</div>'; return; }
   $('#nav').innerHTML = navHtml();
   paintDrawer();
-  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '' }[ui.tab];
+  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '', events: () => '' }[ui.tab];
   $('#view').innerHTML = connectBanner() + v();
   syncCk();
   const mn = document.querySelector('main'); if (mn) mn.classList.toggle('wide', ui.tab === 'roster');
@@ -5966,6 +6058,7 @@ document.addEventListener('click', e => {
     case 'rview': db.settings.rosterView = d.v; save(); render(); break;
     case 'rfacn': { const af = db.facilities.concat(tempFacsForWeek(ui.week)), i = af.findIndex(x => x.id === ui.rfac) + (+d.n); if (af[i]) { ui.rfac = af[i].id; render(); } break; }
     case 'oneoff': addOneOff(); break;
+    case 'clockin': case 'clockout': clockAct(d.act); break;
     case 'editOne': addOneOff(d.id); break;
     case 'rm': { const sh = db.shifts.find(x => x.id === d.id); if (sh && sh.status === 'Completed' && !confirm('This shift is marked Completed. Remove it and its hours?')) break; db.shifts = db.shifts.filter(x => x.id !== d.id); save(); render(); break; }
     case 'editStaff': editStaff(d.id); break;

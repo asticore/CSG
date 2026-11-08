@@ -24,7 +24,10 @@ Open items to come back to. Tick them off (`[x]`) in the PR that finishes them.
 - [ ] Volunteers: create logins for everyone (People -> Logins -> Create logins for volunteers with an email). They start with Gate, My profile and Training only.
 - [ ] Optional: require training completion before a volunteer can use the Gate page.
 
+- [ ] Events: create your first event (Event -> Events -> + New event) and assign duty officer, shift supervisor, SOC and R&A heads, and team.
+
 ## Done
+- [x] Events with roles, run sheet, R&A lists and situational analysis; gate per event (6-hour window); clock in/out; roster year overview.
 - [x] One portal for everyone: check-in admin and gate as tabs, dropdown menus, volunteer profile + training, owner "Sign in as".
 - [x] Event check-in system: public form at expiring /f/<random> links, gate page (/gate), admin console (/checkin).
 - [x] Portal live at https://csg.australianjews.com with Better Auth, D1, R2 backups.

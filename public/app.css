@@ -429,3 +429,14 @@ button.b.ck-out:hover{background:var(--warn);filter:brightness(.92);border-color
   .ck-head .ck-tools{width:100%}
   .ck-head .ck-tools .b{flex:1 1 auto}
 }
+/* roster year card + clock in/out card */
+button.b.clk-in{background:var(--ok);border-color:var(--ok);color:#fff}
+button.b.clk-in:hover{filter:brightness(.92)}
+button.b.clk-out{background:var(--bad);border-color:var(--bad);color:#fff}
+button.b.clk-out:hover{filter:brightness(.92)}
+:root[data-theme="dark"] button.b.clk-in{color:#04210f}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) button.b.clk-in{color:#04210f}}
+.yr-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:8px 0}
+.yr-stats div{background:var(--soft);border-radius:var(--r-s);padding:10px}
+.yr-stats b{display:block;font-size:20px;color:var(--txt)}
+.yr-stats span{font-size:12px;color:var(--mut)}

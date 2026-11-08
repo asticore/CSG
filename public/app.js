@@ -4848,7 +4848,7 @@ function yearStats() {
 }
 function loadClockSummary() {
   const c = ui.clockSum || (ui.clockSum = { at: 0, busy: false, data: null });
-  if (c.busy || Date.now() - c.at < 60000) return;
+  if (c.busy || Date.now() - c.at < 60000 || !(allowedTab("roster") || allowedTab("hours"))) return;
   c.busy = true;
   api('GET', '/api/clock/summary').then(d => { c.data = d; }).catch(e => { c.data = null; if (e.status !== 403) console.warn('clock summary', e.message); })
     .finally(() => { c.busy = false; c.at = Date.now(); if (ui.tab === 'roster' && !document.querySelector('.overlay')) render(); });
@@ -5782,7 +5782,7 @@ function taEdit(id) {
 }
 
 /* ---- event check-in (admin console + gate) mounted inside the portal ---- */
-const CK = { checkin: { mod: 'CSGCheckinAdmin', src: '/checkin/admin.js', pre: ['/checkin/xlsx.full.min.js'] }, gate: { mod: 'CSGGate', src: '/checkin/gate.js', pre: [] } };
+const CK = { checkin: { mod: 'CSGCheckinAdmin', src: '/checkin/admin.js', pre: ['/checkin/xlsx.full.min.js'] }, gate: { mod: 'CSGGate', src: '/checkin/gate.js', pre: [] }, events: { mod: 'CSGEvents', src: '/vendor/csg-events.js', pre: [] } };
 let ckCur = null; const ckScripts = {};
 const loadScript = src => ckScripts[src] || (ckScripts[src] = new Promise((res, rej) => {
   const s = document.createElement('script'); s.src = src; s.onload = res;
@@ -5807,9 +5807,9 @@ function syncCk() {
 }
 
 /* ---- navigation: grouped menus, URLs, sign-in-as banner ---- */
-const TAB_PATH = { gate: '/gate', checkin: '/checkin', training: '/training', profile: '/profile' };
+const TAB_PATH = { events: '/events', gate: '/gate', checkin: '/checkin', training: '/training', profile: '/profile' };
 const pathFor = k => TAB_PATH[k] || '/';
-const tabFromPath = () => { const k = { '/gate': 'gate', '/checkin': 'checkin', '/training': 'training', '/profile': 'profile', '/me': 'profile' }[location.pathname.replace(/\/+$/, '') || '/']; return k && allowedTab(k) ? k : null; };
+const tabFromPath = () => { const k = { '/events': 'events', '/gate': 'gate', '/checkin': 'checkin', '/training': 'training', '/profile': 'profile', '/me': 'profile' }[location.pathname.replace(/\/+$/, '') || '/']; return k && allowedTab(k) ? k : null; };
 const defaultTab = () => allowedTab('roster') ? 'roster' : allowedTab('profile') ? 'profile' : (TABS.find(([k]) => allowedTab(k)) || ['roster'])[0];
 function goTab(k) {
   ui.tab = k;
@@ -5828,7 +5828,7 @@ const NAV = [
   { id: 'people', label: 'People', items: ['staff', 'users', 'training_admin'] },
   { id: 'places', label: 'Places', items: ['fac', 'map'] },
   { id: 'reports', label: 'Reports', items: ['hours', 'reviews'] },
-  { id: 'event', label: 'Event', items: ['checkin', 'gate'] },
+  { id: 'event', label: 'Event', items: ['events', 'checkin', 'gate'] },
   { id: 'me', label: 'Me', items: ['profile', 'training'] },
   { id: 'labs', items: ['labs'] },
   { id: 'settings', items: ['settings'] },
@@ -6009,12 +6009,13 @@ const TAB_ICONS = {
   training: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/>',
   training_admin: '<path d="M4 4h12a3 3 0 013 3v13H7a3 3 0 01-3-3z"/><path d="M8 9h7M8 13h5"/>',
   checkin: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>',
+  events: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
   gate: '<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
-const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
+const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['events', 'Events'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
 const TAB_LABEL = Object.fromEntries(TABS);
-const allowedTab = k => !!me && (me.pages || []).includes(k);
+const allowedTab = k => !!me && ((me.pages || []).includes(k) || (k === 'events' && (me.pages || []).includes('gate')));
 function render() {
   syncActive();
   destroyMap();
@@ -6024,7 +6025,7 @@ function render() {
   if (me && !me.pages.length) { ckUnmount(); $('#nav').innerHTML = ''; paintDrawer(); $('#view').innerHTML = '<div class="note"><b>No pages yet.</b> You do not have access to any pages. Ask an administrator to give you access.</div>'; return; }
   $('#nav').innerHTML = navHtml();
   paintDrawer();
-  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '' }[ui.tab];
+  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '', events: () => '' }[ui.tab];
   $('#view').innerHTML = connectBanner() + v();
   syncCk();
   const mn = document.querySelector('main'); if (mn) mn.classList.toggle('wide', ui.tab === 'roster');

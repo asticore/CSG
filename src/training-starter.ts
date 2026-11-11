@@ -9,12 +9,12 @@ export type StarterModule = { id: string; title: string; sort: number; body: str
 const GATE = `This module is for everyone working the gate: checking people in and out, and keeping the line moving safely.
 
 ## Before your shift
-- Clock in (on My profile) and open the Gate for your event. The gate only opens for people rostered on that event, from 6 hours before it starts until it ends.
-- Read the event's conditions of entry and the R&A situational analysis on the event page. Ask your Shift Supervisor if anything is unclear.
+- Clock in (on My profile) and open the Gate for your event. The gate only opens for people rostered on that event, during the gate window set for it (by default from 6 hours before the start until the end).
+- Read the event's Conditions of Entry (the "Conditions of Entry" link in the event bar at the gate desk) and the R&A situational analysis on the event page. Ask your Shift Supervisor if anything is unclear.
 - Know who your Shift Supervisor is, and how to reach SOC (cameras) and the R&A head during the event.
 
 ## How people get here
-Most people are screened before the day. They fill in the event's pre-check form, which they reach from a link or a QR code we send out early. Some forms ask only for basic details; others ask for more (licence front and back, a person who can vouch for them, family members). R&A reviews every submission and sets a status. When someone is approved they get a 4-character entry code.
+Most people are screened before the day. They fill in the event's pre-check form, which they reach from a link or a QR code we send out early, and they accept the event's Conditions of Entry on the form. Some forms ask only for basic details; others ask for more (licence front and back, a person who can vouch for them, family members). R&A reviews every submission. Each person has a status, which decides entry, and a screening result (Not screened, Cleared or Flagged). When someone is approved they get a 4-character entry code.
 
 This is why the door should be fast: the hard work has already been done. Your job is to confirm the right person is holding the right code, and to apply the event's conditions of entry the same way for everyone.
 
@@ -24,13 +24,14 @@ This is why the door should be fast: the hard work has already been done. Your j
 - Green (approved): press Check IN, apply the wristband and send them to bag check.
 - Amber CONDITIONAL: they may enter only after the additional security questions. Ask them calmly and in private, then admit or call your Shift Supervisor.
 - Red FLAGGED or PENDING REVIEW: do not admit. Stay polite, do not explain the reason, and call your Shift Supervisor.
+- Red box "Flagged in pre-event screening", or the warning "FLAGGED IN SCREENING: read the notes and tell your supervisor": read the attendee's notes, keep the guest waiting politely, and tell your Shift Supervisor before they go further in.
 - Already checked in: someone else may be using their code. Do not admit; call your Shift Supervisor.
 
 ## Families and groups
 Every person has their own code and their own status. Family members never inherit the main applicant's approval. Children under 18 do not need a licence but still need their own code. One code admits one person.
 
 ## People who are not on the list
-Do not improvise. Send them to the walk-up point (or show the pre-check QR code) so they can submit the form, and tell them R&A will review it. Never admit someone "just this once", and never let them use someone else's code.
+Do not improvise. Send them to the walk-up point (or show the "On the day" form QR code) so they can submit the form, and tell them R&A will review it. Never admit someone "just this once", and never let them use someone else's code.
 
 ## Leaving and coming back
 Press Check OUT with their code when they leave. People who leave must be screened again to come back in, under the same conditions of entry.
@@ -84,9 +85,11 @@ A CONDITIONAL status means R&A wants extra questions asked before entry. Ask the
 const RA = `This module is for the Research & Analysis (R&A) team, who review people before the event and keep the team informed during it. The R&A head maintains the event's situational analysis and working lists.
 
 ## How submissions reach you
-- Before each event, admins send out pre-check form links or QR codes, with a timeframe for when the form is open. The earlier they go out, the more time you have, and the shorter the line at the door.
-- Each form can ask for basic details only, or for more (licence front and back, a person who vouches for them, family members). Higher-risk or less-known groups get the fuller form.
-- New submissions arrive as PENDING REVIEW and carry a screening flag on the check-in admin page. Filter by form and by flag to work through each list.
+- Admins create form links in Check-in admin > Form Links ("Create a form link"). Purpose is either "Pre-check (before the event)" or "On the day (at the gate)", tied to an event, with Opens and Closes times. Each link card has QR (SVG) and QR (PNG) downloads to send out or print. The earlier pre-check links go out, the more time you have, and the shorter the line at the door.
+- "What the form asks for" is Basic (name, email, phone), Full (adds licence, residence, social, community, voucher, notes, family) or Custom (each field Required, Optional or Do not ask). Less-known groups should get the Full form.
+- Each link card counts its people, how many are not screened and how many are flagged. "See people" opens that list.
+- On the Attendees tab, the Screening column shows Not screened, Cleared or Flagged. Use the "All screening" and "All forms" filters to work through one form's Not screened people at a time.
+- Someone we already know gets their normal result from the form (their codes if approved). An unknown person arrives as Pending review and Not screened. If a Cleared person sends new information, they go back to Not screened for you to look at again.
 
 ## Reviewing a person
 - Confirm identity: the licence photo, name and date of birth match the submission, and the licence front and back are clear and consistent.
@@ -95,10 +98,12 @@ const RA = `This module is for the Research & Analysis (R&A) team, who review pe
 - Use only information that is relevant to safety and fairly available, such as a public social handle the person gave us. Do not dig into private lives.
 - Never use protected traits (ethnicity, religion, nationality, gender, sexuality, disability, age) as a reason for a decision.
 
-## Setting a status
+## Screening result and status
+Screening (Not screened, Cleared, Flagged) records your review. Status is what decides entry at the gate. Set both: a Flagged screening result shows the gate a red "Flagged in pre-event screening" box and a warning to read the notes, even if their status lets them in.
+
 - Approved: identity confirmed and nothing of concern. They get their entry code.
 - Conditional: admit after extra questions. Write in the notes exactly what the gate should ask.
-- Flagged (rejected): do not admit. The person is asked for more information instead of being told why. Record your reasons in the notes.
+- Rejected (shows as FLAGGED at the gate): do not admit. The person is asked for more information instead of being told why. Record your reasons in the notes.
 - Leave as pending if you are waiting for more information. Pending people cannot get in.
 - Review family members one by one. They never inherit the main applicant's approval.
 

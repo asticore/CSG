@@ -16,7 +16,7 @@ Open items to come back to. Tick them off (`[x]`) in the PR that finishes them.
 - [ ] Event check-in: import the pre-approved guest list (CSV/XLSX: First Name, Last Name, Email, Phone, Status).
 - [ ] Event check-in: decide whether event name / date / terms text should be editable in the admin console (currently fixed in public/checkin/form.html).
 - [ ] Event check-in: optional Cloudflare Turnstile (bot check) on the public form - needs a Turnstile site key from the Cloudflare dashboard.
-- [ ] Replace SheetJS 0.18.5 (admin import only; npm build has known advisories) with the patched build from the SheetJS CDN or CSV-only import.
+- [x] Replace SheetJS 0.18.5 (admin import only; npm build has known advisories): replaced by a small in-house .xlsx/.csv reader, `public/checkin/sheet-reader.js`.
 - [ ] After the event: export the roster, then delete guest records and ID photos you no longer need (privacy).
 - [ ] Optional: authenticator-app two-factor sign-in for admins (only if Cloudflare Access is not used).
 

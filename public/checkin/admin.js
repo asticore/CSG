@@ -25,7 +25,7 @@
       '<span class="tag">Live polling (3s)</span><span class="tag g">Unique 4-character codes</span><span class="sp"></span>' +
       '<div class="ck-tools">' +
         '<button type="button" class="b p" data-act="import">' + ico('upload') + 'Import CSV / XLSX</button>' +
-        '<input type="file" id="admin-file-input" accept=".csv, .xlsx, .xls" hidden>' +
+        '<input type="file" id="admin-file-input" accept=".csv,.xlsx" hidden>' +
         '<button type="button" class="b" data-act="export">' + ico('download') + 'Export CSV</button>' +
         '<button type="button" class="b" data-act="refresh">' + ico('refresh') + 'Refresh</button>' +
       '</div></div>' +
@@ -580,10 +580,8 @@
     reader.onerror = function () { input.value = ''; alert('Could not read that file.'); };
     reader.onload = async function (e) {
       try {
-        if (!window.XLSX) throw new Error('Spreadsheet reader not loaded.');
-        var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
-        var sheet = wb.Sheets[wb.SheetNames[0]];
-        var json = XLSX.utils.sheet_to_json(sheet);
+        if (!window.CSGSheet) throw new Error('Spreadsheet reader not loaded.');
+        var json = await CSGSheet.read(e.target.result);
         var rows = json.map(function (r) {
           return {
             fname: String(r.FirstName || r['First Name'] || ''),

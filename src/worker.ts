@@ -287,7 +287,7 @@ const PUBLIC_FILES = new Set(['/theme.js', '/login.js', '/auth.css', '/favicon.s
 const PORTAL_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
 const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me', '/events']);
 // Scripts that belong to one page: served only to people allowed that page.
-const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/xlsx.full.min.js': 'checkin', '/checkin/gate.js': 'gate' };
+const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/sheet-reader.js': 'checkin', '/checkin/gate.js': 'gate' };
 // Pages behind a page permission (any role that holds it).
 
 const serve = (c: any, file: string) => c.env.ASSETS.fetch(new Request(new URL(file, c.req.url)));

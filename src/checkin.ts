@@ -1,10 +1,13 @@
 import { Hono } from 'hono';
 import type { AppEnv, Env } from './types';
 import { actor, audit, clientIp, isEmail, str, throttled } from './util';
+import { BASIC_FORM, DEFAULT_CONDITIONS, FULL_FORM, hasMorePage, parseFields, type FormConfig } from './forms';
+import qrcode from 'qrcode-generator';
 
 /* ============================== shared helpers ============================== */
 
 export const STATUSES = ['approved', 'conditional', 'rejected', 'pending_review'] as const;
+export const SCREENING = ['', 'cleared', 'flagged'];
 const RELS = ['Kid', 'Spouse', 'Parent', 'Uncle/Aunt', 'Relative'];
 const TOKEN_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols: no I, O, 0, 1
 const SLUG_RE = /^[A-Za-z0-9]{24}$/;
@@ -51,20 +54,53 @@ function imageType(b: Uint8Array): { ext: string; type: string } | null {
   return null;
 }
 
-async function liveLink(env: Env, slug: string) {
-  if (!SLUG_RE.test(slug)) return null;
-  return env.DB.prepare(`SELECT slug, label FROM checkin_links WHERE slug = ? AND active = 1 AND expires_at > datetime('now')`).bind(slug).first<{ slug: string; label: string }>();
-}
-export const isLiveLink = async (env: Env, slug: string) => !!(await liveLink(env, slug));
+type Link = { slug: string; label: string; kind: string; event_id: string | null; fields: FormConfig };
+const LIVE_SQL = `active = 1 AND expires_at > datetime('now') AND (opens_at IS NULL OR opens_at <= datetime('now'))`;
 
-type Guest = { id: string; first_name: string; last_name: string; email: string; phone: string; status: string; token: string; is_primary: number; parent_id: string | null; family_rel: string | null; checked_in: number; license_r2_key: string | null };
+async function liveLink(env: Env, slug: string): Promise<Link | null> {
+  if (!SLUG_RE.test(slug)) return null;
+  const r = await env.DB.prepare(`SELECT slug, label, kind, event_id, fields FROM checkin_links WHERE slug = ? AND ${LIVE_SQL}`).bind(slug).first<any>();
+  return r ? { ...r, fields: parseFields(r.fields) } : null;
+}
+/** live = open now; soon = enabled but its opening time has not come yet; dead = expired, disabled or unknown. */
+export async function linkState(env: Env, slug: string): Promise<'live' | 'soon' | 'dead'> {
+  if (!SLUG_RE.test(slug)) return 'dead';
+  const r = await env.DB.prepare(`SELECT ${LIVE_SQL} AS live, (active = 1 AND expires_at > datetime('now')) AS ok FROM checkin_links WHERE slug = ?`).bind(slug).first<{ live: number; ok: number }>();
+  return !r || !r.ok ? 'dead' : r.live ? 'live' : 'soon';
+}
+export const isLiveLink = async (env: Env, slug: string) => (await linkState(env, slug)) !== 'dead';
+
+/** Records that a guest came through a form; new information means they need screening again (unless already flagged). */
+async function markForm(env: Env, guestId: string, slug: string, rescreen: boolean) {
+  const stmts = [env.DB.prepare(`INSERT INTO guest_forms (guest_id, link_slug) VALUES (?, ?) ON CONFLICT (guest_id, link_slug) DO UPDATE SET last_at = datetime('now')`).bind(guestId, slug)];
+  if (rescreen) stmts.push(env.DB.prepare(`UPDATE guests SET screening = '', screening_by = NULL, screening_at = NULL WHERE id = ? AND screening = 'cleared'`).bind(guestId));
+  await env.DB.batch(stmts);
+}
+
+type Guest = { id: string; first_name: string; last_name: string; email: string; phone: string; status: string; screening?: string; token: string; is_primary: number; parent_id: string | null; family_rel: string | null; checked_in: number; license_r2_key: string | null };
 
 /* ============================== public form (no login) ============================== */
 
 export const publicForm = new Hono<AppEnv>();
 
+// What the form page needs to draw itself: event, purpose, chosen fields, Conditions of Entry. Works before the link opens.
+publicForm.get('/:slug/config', async (c) => {
+  const slug = c.req.param('slug'), state = await linkState(c.env, slug);
+  if (state === 'dead') return c.json({ error: 'This form link has expired or is not valid.' }, 404);
+  const l = await c.env.DB.prepare('SELECT label, kind, event_id, fields, opens_at, expires_at FROM checkin_links WHERE slug = ?').bind(slug).first<any>();
+  const ev = l.event_id ? await c.env.DB.prepare('SELECT name, site, starts_at, ends_at, conditions FROM events WHERE id = ?').bind(l.event_id).first<any>() : null;
+  return c.json({
+    state, kind: l.kind, fields: parseFields(l.fields), opens_at: l.opens_at, expires_at: l.expires_at,
+    event: ev ? { name: ev.name, site: ev.site, starts_at: ev.starts_at, ends_at: ev.ends_at } : null,
+    conditions: ev?.conditions || DEFAULT_CONDITIONS, custom_conditions: !!ev?.conditions,
+  });
+});
+
 publicForm.use('/:slug/*', async (c, next) => {
-  if (!(await liveLink(c.env, c.req.param('slug')))) return c.json({ error: 'This form link has expired or is not valid.' }, 404);
+  if (c.req.path.endsWith('/config')) return next();
+  const l = await liveLink(c.env, c.req.param('slug'));
+  if (!l) return c.json({ error: 'This form link has expired or is not valid.' }, 404);
+  c.set('link', l);
   await next();
 });
 
@@ -103,6 +139,15 @@ async function readLicence(f: FormData, prefix: string, who: string): Promise<Ph
   }
   return out as Photos;
 }
+/** Licence photos as the form's licence setting asks: required, optional (both sides or none), or not asked (null). */
+async function licenceFor(mode: FormConfig['licence'], f: FormData, prefix: string, who: string): Promise<Photos | string | null> {
+  if (mode === 'off') return null;
+  if (mode === 'optional') {
+    const has = (side: string) => { const x = f.get(`${prefix}_${side}`); return x instanceof File && x.size > 0; };
+    if (!has('front') && !has('back')) return null;
+  }
+  return readLicence(f, prefix, who);
+}
 async function putLicence(env: Env, p: Photos): Promise<{ front: string; back: string }> {
   const keys = { front: '', back: '' };
   for (const side of ['front', 'back'] as const) {
@@ -132,13 +177,14 @@ function parseFamily(f: FormData): FamilyIn[] | string {
 }
 
 /** Validates the whole family (names, ages, every required licence) before anything is written. */
-async function readFamily(f: FormData): Promise<{ fam: FamilyIn[]; photos: (Photos | null)[] } | string> {
+async function readFamily(f: FormData, F: FormConfig): Promise<{ fam: FamilyIn[]; photos: (Photos | null)[] } | string> {
+  if (F.family === 'off') return { fam: [], photos: [] };
   const fam = parseFamily(f);
   if (typeof fam === 'string') return fam;
   const photos: (Photos | null)[] = [];
   for (let i = 0; i < fam.length; i++) {
     if (!fam[i].needsLicence) { photos.push(null); continue; }
-    const ph = await readLicence(f, `family_${i}`, `${fam[i].fname}'s`);
+    const ph = await licenceFor(F.licence, f, `family_${i}`, `${fam[i].fname}'s`);
     if (typeof ph === 'string') return ph;
     photos.push(ph);
   }
@@ -161,32 +207,33 @@ async function addFamily(env: Env, v: { fam: FamilyIn[]; photos: (Photos | null)
       continue;
     }
     const g = await insertGuest(env, { first_name: m.fname, last_name: m.lname, email: parent.email, phone: parent.phone, phone_digits: parent.pd, status: 'pending_review', is_primary: 0, parent_id: parent.id, family_rel: m.rel, age: m.age, license_r2_key: keys?.front ?? null, license_back_r2_key: keys?.back ?? null, source: 'family', link_slug: slug, terms_accepted_at: now });
+    await markForm(env, g.id, slug, false);
     await logForm(env, g.id, g.token, `${m.fname} ${m.lname}`, 'FAMILY ADDED', 'pending_review', `${m.rel}${m.age !== null ? ', age ' + m.age : ''}`);
   }
 }
 
 /** What the guest sees once identity and licence are settled. Rejected is never shown: it asks for more information. */
-async function outcome(env: Env, slug: string, g: Guest, p: Pending) {
-  if (g.status === 'rejected') return { result: 'more_info', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'review' }) };
+async function outcome(env: Env, slug: string, g: Guest, p: Pending, F: FormConfig) {
+  if (g.status === 'rejected') return hasMorePage(F) ? { result: 'more_info', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'review' }) } : { result: 'pending' };
   if (g.status === 'conditional') return { result: 'conditional', name: `${g.first_name} ${g.last_name}` };
   if (g.status === 'pending_review') return { result: 'pending' };
   const fam = (await env.DB.prepare('SELECT first_name, last_name, token, family_rel, status FROM guests WHERE parent_id = ? ORDER BY created_at').bind(g.id).all<any>()).results;
   const members = [{ name: `${g.first_name} ${g.last_name}`, token: g.token, rel: 'Primary', status: 'approved' }]
     .concat(fam.map((r) => ({ name: `${r.first_name} ${r.last_name}`, token: r.status === 'approved' ? r.token : '', rel: r.family_rel || 'Relative', status: r.status })));
-  return { result: 'approved', members, ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'family' }) };
+  return { result: 'approved', members, ref: F.family === 'off' ? null : await newRef(env, slug, { ...p, guestId: g.id, mode: 'family' }) };
 }
 
 // Page 1: identity + mandatory consent. No photos here.
 publicForm.post('/:slug/lookup', async (c) => {
-  const env = c.env, ip = clientIp(c), slug = c.req.param('slug');
+  const env = c.env, ip = clientIp(c), slug = c.req.param('slug'), F = c.get('link').fields;
   if (await throttled(env, `pub:${ip}`, 12, 600)) return c.json({ error: 'Too many attempts from this device. Please wait 10 minutes.' }, 429);
   const b: any = await c.req.json().catch(() => null);
   if (!b || str(b.website, 100)) return c.json({ error: 'Invalid form.' }, 400); // honeypot
   const fname = name(b.fname), lname = name(b.lname);
-  const email = str(b.email, 254).toLowerCase(), phone = str(b.phone, 30), pd = digits(phone);
+  const email = str(b.email, 254).toLowerCase(), phone = F.phone === 'off' ? '' : str(b.phone, 30), pd = digits(phone);
   if (!fname || !lname) return c.json({ error: 'Enter your first and last name.' }, 400);
   if (!isEmail(email)) return c.json({ error: 'Enter a valid email address.' }, 400);
-  if (pd.length < 8 || pd.length > 15) return c.json({ error: 'Enter a valid phone number.' }, 400);
+  if ((F.phone === 'required' || pd) && (pd.length < 8 || pd.length > 15)) return c.json({ error: 'Enter a valid phone number.' }, 400);
   if (b.terms !== true || b.truth !== true) return c.json({ error: 'You must accept the Conditions of Entry and confirm your details are accurate.' }, 400);
   await env.DB.prepare('UPDATE checkin_links SET submissions = submissions + 1 WHERE slug = ?').bind(slug).run();
 
@@ -197,13 +244,21 @@ publicForm.post('/:slug/lookup', async (c) => {
   const p: Pending = { fname, lname, email, phone, pd, mode: 'apply' };
   const consent = `Conditions of Entry accepted; details confirmed accurate (${email})`;
   if (!g) {
+    if (!hasMorePage(F)) {
+      // Basic form: these details are the whole application.
+      const ng = await insertGuest(env, { first_name: fname, last_name: lname, email, phone, phone_digits: pd, status: 'pending_review', is_primary: 1, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
+      await markForm(env, ng.id, slug, false);
+      await logForm(env, ng.id, ng.token, `${fname} ${lname}`, 'FORM SUBMITTED', 'pending_review', `${consent}; new applicant`);
+      return c.json({ result: 'received' });
+    }
     await logForm(env, '', '', `${fname} ${lname}`, 'FORM SUBMITTED', 'not found', consent);
     return c.json({ result: 'more_info', ref: await newRef(env, slug, p) });
   }
   await env.DB.prepare(`UPDATE guests SET terms_accepted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(g.id).run();
+  await markForm(env, g.id, slug, false);
   await logForm(env, g.id, g.token, `${g.first_name} ${g.last_name}`, 'FORM SUBMITTED', g.status, consent);
-  if (!g.license_r2_key || !g.license_back_r2_key) return c.json({ result: 'need_licence', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'licence' }) });
-  return c.json(await outcome(env, slug, g, p));
+  if (F.licence === 'required' && (!g.license_r2_key || !g.license_back_r2_key)) return c.json({ result: 'need_licence', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'licence' }) });
+  return c.json(await outcome(env, slug, g, p, F));
 });
 
 // Matched person with no licence on file: front + back on their own page before any result.
@@ -224,13 +279,14 @@ publicForm.post('/:slug/licence', async (c) => {
   await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, updated_at = datetime('now') WHERE id = ?`).bind(keys.front, keys.back, g.id).run();
   if (old.length) await env.FILES.delete(old);
   await dropRef(env, ref);
+  await markForm(env, g.id, slug, true);
   await logForm(env, g.id, g.token, `${g.first_name} ${g.last_name}`, 'LICENCE UPLOADED', g.status, 'Front and back');
-  return c.json(await outcome(env, slug, g, p));
+  return c.json(await outcome(env, slug, g, p, c.get('link').fields));
 });
 
 // More-information page: new applicants, and flagged people (who are asked for more instead of being told).
 publicForm.post('/:slug/apply', async (c) => {
-  const env = c.env, ip = clientIp(c), slug = c.req.param('slug');
+  const env = c.env, ip = clientIp(c), slug = c.req.param('slug'), F = c.get('link').fields;
   if (await throttled(env, `pubapply:${ip}`, 6, 600)) return c.json({ error: 'Too many attempts from this device. Please wait 10 minutes.' }, 429);
   let f: FormData;
   try { f = await c.req.formData(); } catch { return c.json({ error: 'Invalid form.' }, 400); }
@@ -238,36 +294,42 @@ publicForm.post('/:slug/apply', async (c) => {
   const ref = str(f.get('ref'), 40);
   const p = await takeRef(env, slug, ref, ['apply', 'review']);
   if (!p) return c.json({ error: 'This application has timed out. Please start again.' }, 400);
-  const residence = str(f.get('residence'), 120);
-  if (!residence) return c.json({ error: 'Please enter your place of residence.' }, 400);
+  const residence = F.residence === 'off' ? '' : str(f.get('residence'), 120);
+  if (F.residence === 'required' && !residence) return c.json({ error: 'Please enter your place of residence.' }, 400);
   // Validate every file (applicant + family) before writing anything, so a bad photo leaves no half-saved application.
-  const own = await readLicence(f, 'licence', 'your');
+  const own = await licenceFor(F.licence, f, 'licence', 'your');
   if (typeof own === 'string') return c.json({ error: own }, 400);
-  const fv = await readFamily(f);
+  const fv = await readFamily(f, F);
   if (typeof fv === 'string') return c.json({ error: fv }, 400);
-  const keys = await putLicence(env, own);
-  const info = {
-    social_handle: str(f.get('social'), 80), residence, community: str(f.get('community'), 120),
-    verifier_first_name: name(f.get('verifier_fname')), verifier_last_name: name(f.get('verifier_lname')), accompanying: str(f.get('accompanying'), 500),
-  };
+  const keys = own ? await putLicence(env, own) : null;
+  // Only the fields this form asks for; the rest are left as they are.
+  const info: Record<string, string> = {};
+  if (F.social !== 'off') info.social_handle = str(f.get('social'), 80);
+  if (F.residence !== 'off') info.residence = residence;
+  if (F.community !== 'off') info.community = str(f.get('community'), 120);
+  if (F.voucher !== 'off') { info.verifier_first_name = name(f.get('verifier_fname')); info.verifier_last_name = name(f.get('verifier_lname')); }
+  if (F.notes !== 'off') info.accompanying = str(f.get('accompanying'), 500);
+  if (keys) { info.license_r2_key = keys.front; info.license_back_r2_key = keys.back; }
   let gid: string, token: string, status: string;
   if (p.mode === 'review' && p.guestId) {
     // Flagged person: keep their status, attach the new information and photos for staff to review.
     const g = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<any>();
     if (!g) return c.json({ error: 'Please start again.' }, 400);
-    const old = [g.license_r2_key, g.license_back_r2_key].filter(Boolean);
-    await env.DB.prepare(`UPDATE guests SET social_handle = ?, residence = ?, community = ?, verifier_first_name = ?, verifier_last_name = ?, accompanying = ?, license_r2_key = ?, license_back_r2_key = ?, updated_at = datetime('now') WHERE id = ?`)
-      .bind(info.social_handle, info.residence, info.community, info.verifier_first_name, info.verifier_last_name, info.accompanying, keys.front, keys.back, g.id).run();
+    const cols = Object.keys(info);
+    if (cols.length) await env.DB.prepare(`UPDATE guests SET ${cols.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`).bind(...cols.map((k) => info[k]), g.id).run();
+    const old = keys ? [g.license_r2_key, g.license_back_r2_key].filter(Boolean) : [];
     if (old.length) await env.FILES.delete(old);
     await env.DB.prepare('INSERT INTO guest_notes (guest_id, author_name, body) VALUES (?, ?, ?)').bind(g.id, 'Guest form', 'More information submitted by the guest (status unchanged).').run();
     gid = g.id; token = g.token; status = g.status;
   } else {
-    const g = await insertGuest(env, { first_name: p.fname, last_name: p.lname, email: p.email, phone: p.phone, phone_digits: p.pd, status: 'pending_review', is_primary: 1, ...info, license_r2_key: keys.front, license_back_r2_key: keys.back, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
+    const g = await insertGuest(env, { first_name: p.fname, last_name: p.lname, email: p.email, phone: p.phone, phone_digits: p.pd, status: 'pending_review', is_primary: 1, ...info, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
     gid = g.id; token = g.token; status = 'pending_review';
   }
   await dropRef(env, ref);
+  await markForm(env, gid, slug, true);
   await addFamily(env, fv, slug, { id: gid, email: p.email, phone: p.phone, pd: p.pd });
-  await logForm(env, gid, token, `${p.fname} ${p.lname}`, 'MORE INFO SUBMITTED', status, `Licence front+back${fv.fam.length ? `; ${fv.fam.length} family member(s)` : ''}`);
+  const what = [keys ? 'Licence front+back' : 'Details', fv.fam.length ? `${fv.fam.length} family member(s)` : ''].filter(Boolean).join('; ');
+  await logForm(env, gid, token, `${p.fname} ${p.lname}`, 'MORE INFO SUBMITTED', status, what);
   return c.json({ result: 'received' });
 });
 
@@ -280,7 +342,9 @@ publicForm.post('/:slug/family', async (c) => {
   const ref = str(f.get('ref'), 40);
   const p = await takeRef(env, slug, ref, ['family']);
   if (!p?.guestId) return c.json({ error: 'This step has timed out. Please start again.' }, 400);
-  const fv = await readFamily(f);
+  const F = c.get('link').fields;
+  if (F.family === 'off') return c.json({ error: 'This form does not take family members.' }, 400);
+  const fv = await readFamily(f, F);
   if (typeof fv === 'string') return c.json({ error: fv }, 400);
   await dropRef(env, ref);
   await addFamily(env, fv, slug, { id: p.guestId, email: p.email, phone: p.phone, pd: p.pd });
@@ -388,6 +452,7 @@ gate.post('/action', async (c) => {
     }
     if (g.checked_in) return c.json({ tone: 'warn', message: `${full} is already checked in (#${code}).`, status: g.status });
     await env.DB.batch([log('CHECK IN'), env.DB.prepare(`UPDATE guests SET checked_in = 1, updated_at = datetime('now') WHERE id = ?`).bind(g.id)]);
+    if (g.screening === 'flagged') return c.json({ tone: 'warn', message: `⚠ ${full} CHECKED IN - FLAGGED IN SCREENING: read the notes and tell your supervisor (#${code})`, status: g.status, screening: 'flagged' });
     if (g.status === 'conditional') return c.json({ tone: 'warn', message: `? ${full} CHECKED IN - CONDITIONAL: ask additional security questions (#${code})`, status: g.status });
     return c.json({ tone: 'ok', message: `✓ ${full} CHECKED IN (#${code})`, status: g.status });
   }
@@ -404,7 +469,8 @@ checkinAdmin.get('/guests', async (c) => {
   const r = await c.env.DB.prepare(
     `SELECT g.id, g.first_name, g.last_name, g.email, g.phone, g.status, g.token, g.is_primary, g.parent_id, g.family_rel, g.checked_in,
             g.license_r2_key IS NOT NULL AS has_front, g.license_back_r2_key IS NOT NULL AS has_back, (g.license_r2_key IS NOT NULL AND g.license_back_r2_key IS NOT NULL) AS has_licence, g.source, g.created_at, (SELECT COUNT(*) FROM guest_notes n WHERE n.guest_id = g.id) AS notes_count,
-            p.first_name AS parent_first, p.last_name AS parent_last, p.token AS parent_token
+            p.first_name AS parent_first, p.last_name AS parent_last, p.token AS parent_token,
+            g.screening, g.screening_by, g.screening_at, (SELECT group_concat(f.link_slug) FROM guest_forms f WHERE f.guest_id = g.id) AS forms
        FROM guests g LEFT JOIN guests p ON p.id = g.parent_id ORDER BY g.created_at LIMIT 10000`,
   ).all();
   return c.json({ rows: r.results, stats: await gateStats(c.env) });
@@ -422,7 +488,9 @@ checkinAdmin.get('/guests/:id', async (c) => {
   }
   const { license_r2_key, license_back_r2_key, phone_digits, ...rest } = g;
   const notes = await listNotes(env, id);
-  return c.json({ guest: { ...rest, has_front: !!license_r2_key, has_back: !!license_back_r2_key, has_licence: !!(license_r2_key && license_back_r2_key) }, family, voucher, voucher_name: vn, notes });
+  const forms = (await env.DB.prepare(`SELECT f.link_slug, f.first_at, f.last_at, l.label, l.kind, e.name AS event_name FROM guest_forms f LEFT JOIN checkin_links l ON l.slug = f.link_slug LEFT JOIN events e ON e.id = l.event_id WHERE f.guest_id = ? ORDER BY f.last_at DESC`).bind(id).all()).results
+    .map((r: any) => ({ label: r.label || 'Deleted link', kind: r.kind, event_name: r.event_name, first_at: r.first_at, last_at: r.last_at }));
+  return c.json({ guest: { ...rest, has_front: !!license_r2_key, has_back: !!license_back_r2_key, has_licence: !!(license_r2_key && license_back_r2_key) }, family, voucher, voucher_name: vn, notes, forms });
 });
 
 checkinAdmin.get('/guests/:id/licence', async (c) => licenceResponse(c, 'id', c.req.param('id')));
@@ -437,8 +505,19 @@ checkinAdmin.delete('/guests/:id/notes/:note', async (c) => {
 
 checkinAdmin.patch('/guests/:id', async (c) => {
   const b: any = await c.req.json().catch(() => ({}));
-  if (!STATUSES.includes(b.status)) return c.json({ error: 'Bad status' }, 400);
   const id = c.req.param('id');
+  if (b.screening !== undefined) {
+    // Screening flag: '' (not screened yet) | cleared | flagged. Separate from the entry status.
+    if (!SCREENING.includes(b.screening)) return c.json({ error: 'Bad screening value' }, 400);
+    const g = await c.env.DB.prepare('SELECT first_name, last_name, screening FROM guests WHERE id = ?').bind(id).first<any>();
+    if (!g) return c.json({ error: 'Not found' }, 404);
+    const u = c.get('user');
+    await c.env.DB.prepare(`UPDATE guests SET screening = ?, screening_by = ?, screening_at = ?, updated_at = datetime('now') WHERE id = ?`)
+      .bind(b.screening, b.screening ? u.name : null, b.screening ? new Date().toISOString() : null, id).run();
+    await audit(c.env, actor(c), 'checkin.screening', `${g.first_name} ${g.last_name}: ${g.screening || 'not screened'} -> ${b.screening || 'not screened'}`, clientIp(c), u.id);
+    return c.json({ ok: true });
+  }
+  if (!STATUSES.includes(b.status)) return c.json({ error: 'Bad status' }, 400);
   const g = await c.env.DB.prepare('SELECT first_name, last_name, status FROM guests WHERE id = ?').bind(id).first<any>();
   if (!g) return c.json({ error: 'Not found' }, 404);
   const stmts = [c.env.DB.prepare(`UPDATE guests SET status = ?, updated_at = datetime('now') WHERE id = ?`).bind(b.status, id)];
@@ -501,24 +580,99 @@ checkinAdmin.get('/movements', async (c) => {
   return c.json({ rows: r.results, actions: ['CHECK IN', 'CHECK OUT', 'DENIED', 'FORM SUBMITTED', 'LICENCE UPLOADED', 'MORE INFO SUBMITTED', 'FAMILY ADDED'] });
 });
 
-checkinAdmin.get('/links', async (c) => {
-  const r = await c.env.DB.prepare(`SELECT slug, label, expires_at, active, submissions, created_at, (active = 1 AND expires_at > datetime('now')) AS live FROM checkin_links ORDER BY created_at DESC`).all();
-  return c.json({ rows: r.results });
+// Events to attach a form link to (recent and upcoming), for people with the check-in page.
+checkinAdmin.get('/events', async (c) => {
+  const r = await c.env.DB.prepare('SELECT id, name, site, starts_at, ends_at FROM events WHERE ends_at >= ? ORDER BY starts_at LIMIT 300').bind(new Date(Date.now() - 30 * 86400_000).toISOString()).all();
+  return c.json({ rows: r.results, presets: { basic: BASIC_FORM, full: FULL_FORM } });
 });
+
+checkinAdmin.get('/links', async (c) => {
+  const r = await c.env.DB.prepare(
+    `SELECT l.slug, l.label, l.kind, l.event_id, e.name AS event_name, l.fields, l.opens_at, l.expires_at, l.active, l.submissions, l.created_at,
+            (l.active = 1 AND l.expires_at > datetime('now') AND (l.opens_at IS NULL OR l.opens_at <= datetime('now'))) AS live,
+            (l.active = 1 AND l.opens_at > datetime('now')) AS soon,
+            (SELECT COUNT(*) FROM guest_forms f WHERE f.link_slug = l.slug) AS people,
+            (SELECT COUNT(*) FROM guest_forms f JOIN guests g ON g.id = f.guest_id WHERE f.link_slug = l.slug AND g.screening = '') AS unscreened,
+            (SELECT COUNT(*) FROM guest_forms f JOIN guests g ON g.id = f.guest_id WHERE f.link_slug = l.slug AND g.screening = 'flagged') AS flagged
+       FROM checkin_links l LEFT JOIN events e ON e.id = l.event_id ORDER BY l.created_at DESC`,
+  ).all<any>();
+  return c.json({ rows: r.results.map((l) => ({ ...l, fields: parseFields(l.fields) })) });
+});
+
+/** ISO time -> SQLite datetime text (UTC), or null. */
+const sqlTime = (v: unknown) => { const d = new Date(String(v ?? '')); return v && !isNaN(d.getTime()) ? d.toISOString().slice(0, 19).replace('T', ' ') : null; };
+
+/** Validates a link's settings from the admin form. */
+async function linkSettings(env: Env, b: any) {
+  const kind = b.kind === 'precheck' ? 'precheck' : 'gate';
+  const eventId = str(b.event_id, 40) || null;
+  const ev = eventId ? await env.DB.prepare('SELECT starts_at, ends_at, gate_close_after_min FROM events WHERE id = ?').bind(eventId).first<any>() : null;
+  if (eventId && !ev) return 'Event not found.';
+  const fields = parseFields(b.fields === 'basic' ? BASIC_FORM : b.fields === 'full' ? FULL_FORM : b.fields);
+  const opens = b.opens_at ? sqlTime(b.opens_at) : null;
+  if (b.opens_at && !opens) return 'Check the opening time.';
+  let expires = b.expires_at ? sqlTime(b.expires_at) : null;
+  if (b.expires_at && !expires) return 'Check the closing time.';
+  // No closing time: a pre-check form closes when the event starts; an on-the-day form when the gate closes.
+  if (!expires && ev) expires = sqlTime(kind === 'precheck' ? ev.starts_at : new Date(Date.parse(ev.ends_at) + (ev.gate_close_after_min || 0) * 60_000).toISOString());
+  if (!expires) {
+    const hours = Math.min(Math.max(Number(b.hours) || 72, 1), 24 * 60);
+    expires = new Date(Date.now() + hours * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+  }
+  if (opens && opens >= expires) return 'The closing time must be after the opening time.';
+  if (expires <= new Date().toISOString().slice(0, 19).replace('T', ' ')) return 'The closing time has already passed. Pick a later time (or disable the link instead).';
+  return { label: str(b.label, 80) || (kind === 'precheck' ? 'Pre-check form' : 'Guest form'), kind, eventId, fields: JSON.stringify(fields), opens, expires };
+}
+
 checkinAdmin.post('/links', async (c) => {
   const b: any = await c.req.json().catch(() => ({}));
-  const label = str(b.label, 80) || 'Guest form';
-  const hours = Math.min(Math.max(Number(b.hours) || 72, 1), 24 * 60);
+  const v = await linkSettings(c.env, b);
+  if (typeof v === 'string') return c.json({ error: v }, 400);
   const slug = randomSlug(24);
-  await c.env.DB.prepare(`INSERT INTO checkin_links (slug, label, expires_at, created_by) VALUES (?, ?, datetime('now', ?), ?)`).bind(slug, label, `+${Math.round(hours)} hours`, c.get('user').id).run();
-  await audit(c.env, actor(c), 'checkin.link-create', `${label} (${hours}h)`, clientIp(c), c.get('user').id);
+  await c.env.DB.prepare(`INSERT INTO checkin_links (slug, label, kind, event_id, fields, opens_at, expires_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(slug, v.label, v.kind, v.eventId, v.fields, v.opens, v.expires, c.get('user').id).run();
+  await audit(c.env, actor(c), 'checkin.link-create', `${v.label} (${v.kind}, until ${v.expires} UTC)`, clientIp(c), c.get('user').id);
   return c.json({ slug, url: `${new URL(c.req.url).origin}/f/${slug}` });
 });
 checkinAdmin.patch('/links/:slug', async (c) => {
   const b: any = await c.req.json().catch(() => ({}));
-  await c.env.DB.prepare('UPDATE checkin_links SET active = ? WHERE slug = ?').bind(b.active ? 1 : 0, c.req.param('slug')).run();
-  await audit(c.env, actor(c), b.active ? 'checkin.link-enable' : 'checkin.link-disable', c.req.param('slug').slice(0, 6) + '...', clientIp(c), c.get('user').id);
+  const slug = c.req.param('slug');
+  if (b.settings) {
+    const v = await linkSettings(c.env, b.settings);
+    if (typeof v === 'string') return c.json({ error: v }, 400);
+    const r = await c.env.DB.prepare('UPDATE checkin_links SET label = ?, kind = ?, event_id = ?, fields = ?, opens_at = ?, expires_at = ? WHERE slug = ?')
+      .bind(v.label, v.kind, v.eventId, v.fields, v.opens, v.expires, slug).run();
+    if (!r.meta.changes) return c.json({ error: 'Not found' }, 404);
+    await audit(c.env, actor(c), 'checkin.link-edit', `${v.label} (${v.kind}, until ${v.expires} UTC)`, clientIp(c), c.get('user').id);
+    return c.json({ ok: true });
+  }
+  await c.env.DB.prepare('UPDATE checkin_links SET active = ? WHERE slug = ?').bind(b.active ? 1 : 0, slug).run();
+  await audit(c.env, actor(c), b.active ? 'checkin.link-enable' : 'checkin.link-disable', slug.slice(0, 6) + '...', clientIp(c), c.get('user').id);
   return c.json({ ok: true });
+});
+// QR code for a form link, as SVG (prints sharp at any size). ?download=1 saves it as a file.
+checkinAdmin.get('/links/:slug/qr.svg', async (c) => {
+  const slug = c.req.param('slug');
+  const l = SLUG_RE.test(slug) ? await c.env.DB.prepare('SELECT label FROM checkin_links WHERE slug = ?').bind(slug).first<{ label: string }>() : null;
+  if (!l) return c.json({ error: 'Not found' }, 404);
+  const qr = qrcode(0, 'M');
+  qr.addData(`${new URL(c.req.url).origin}/f/${slug}`);
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 10, margin: 40 }) // 4-module quiet zone;
+  const headers: Record<string, string> = { 'content-type': 'image/svg+xml; charset=utf-8' };
+  if (c.req.query('download')) headers['content-disposition'] = `attachment; filename="qr-${l.label.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'form'}.svg"`;
+  return new Response(svg, { headers });
+});
+// The same QR code as a grid of dark/light modules, so the browser can draw a PNG of any size.
+checkinAdmin.get('/links/:slug/qr.json', async (c) => {
+  const slug = c.req.param('slug');
+  if (!SLUG_RE.test(slug) || !(await c.env.DB.prepare('SELECT 1 FROM checkin_links WHERE slug = ?').bind(slug).first())) return c.json({ error: 'Not found' }, 404);
+  const qr = qrcode(0, 'M');
+  qr.addData(`${new URL(c.req.url).origin}/f/${slug}`);
+  qr.make();
+  const n = qr.getModuleCount(), rows: string[] = [];
+  for (let r = 0; r < n; r++) { let line = ''; for (let k = 0; k < n; k++) line += qr.isDark(r, k) ? '1' : '0'; rows.push(line); }
+  return c.json({ size: n, rows });
 });
 checkinAdmin.delete('/links/:slug', async (c) => {
   await c.env.DB.prepare('DELETE FROM checkin_links WHERE slug = ?').bind(c.req.param('slug')).run();

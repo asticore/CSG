@@ -1,9 +1,22 @@
 import { Hono } from 'hono';
 import type { AppEnv, Env } from './types';
 import { actor, audit, clientIp, str } from './util';
+import { DEFAULT_CONDITIONS } from './forms';
 
 export const ROLES = ['duty_officer', 'shift_supervisor', 'soc_head', 'ra_head', 'team'] as const;
-const GATE_OPEN_BEFORE_MS = 6 * 3600_000; // tagged people can open the gate for an event from 6 hours before it starts
+// Tagged people can open the gate for an event from this long before it starts (default 6 hours) until this long after it ends.
+// Each event can set its own window.
+const DEFAULT_OPEN_BEFORE_MIN = 360;
+type GateTimes = { starts_at: string; ends_at: string; gate_open_before_min?: number | null; gate_close_after_min?: number | null };
+const openBefore = (ev: GateTimes) => (ev.gate_open_before_min ?? DEFAULT_OPEN_BEFORE_MIN);
+const closeAfter = (ev: GateTimes) => (ev.gate_close_after_min ?? 0);
+/** "6 hours", "90 minutes", "2 days" */
+export function spanText(min: number) {
+  if (min % 1440 === 0 && min >= 1440) return `${min / 1440} day${min === 1440 ? '' : 's'}`;
+  if (min % 60 === 0 && min >= 60) return `${min / 60} hour${min === 60 ? '' : 's'}`;
+  return `${min} minute${min === 1 ? '' : 's'}`;
+}
+const intIn = (v: unknown, lo: number, hi: number, dflt: number) => { const n = Math.round(Number(v)); return v === '' || v == null || !Number.isFinite(n) ? dflt : Math.min(Math.max(n, lo), hi); };
 
 const iso = (v: unknown) => { const d = new Date(String(v ?? '')); return isNaN(d.getTime()) ? null : d.toISOString(); };
 /** Managers (the 'events' page, incl. the owner) see and edit every event. */
@@ -12,8 +25,8 @@ const isManager = (c: any) => c.get('pages').has('events');
 async function myRoles(env: Env, eventId: string, userId: string): Promise<string[]> {
   return (await env.DB.prepare('SELECT role FROM event_roles WHERE event_id = ? AND user_id = ?').bind(eventId, userId).all<{ role: string }>()).results.map((r) => r.role);
 }
-export function gateWindowOpen(ev: { starts_at: string; ends_at: string }, now = Date.now()) {
-  return now >= Date.parse(ev.starts_at) - GATE_OPEN_BEFORE_MS && now <= Date.parse(ev.ends_at);
+export function gateWindowOpen(ev: GateTimes, now = Date.now()) {
+  return now >= Date.parse(ev.starts_at) - openBefore(ev) * 60_000 && now <= Date.parse(ev.ends_at) + closeAfter(ev) * 60_000;
 }
 
 /**
@@ -22,12 +35,14 @@ export function gateWindowOpen(ev: { starts_at: string; ends_at: string }, now =
  */
 export async function gateEvent(c: any, eventId: string): Promise<{ id: string; name: string } | string> {
   if (!eventId) return isManager(c) ? { id: '', name: '' } : 'Choose your event first.';
-  const ev = await c.env.DB.prepare('SELECT id, name, starts_at, ends_at FROM events WHERE id = ?').bind(eventId).first();
+  const ev = await c.env.DB.prepare('SELECT id, name, starts_at, ends_at, gate_open_before_min, gate_close_after_min FROM events WHERE id = ?').bind(eventId).first();
   if (!ev) return 'Event not found.';
-  if (isManager(c)) return ev;
+  if (isManager(c)) return { id: ev.id, name: ev.name };
   if (!(await myRoles(c.env, eventId, c.get('user').id)).length) return 'You are not rostered on this event.';
-  if (!gateWindowOpen(ev)) return 'The gate for this event opens 6 hours before the shift starts.';
-  return ev;
+  if (!gateWindowOpen(ev)) {
+    return Date.now() > Date.parse(ev.ends_at) ? 'The gate for this event has closed.' : `The gate for this event opens ${spanText(openBefore(ev))} before the shift starts.`;
+  }
+  return { id: ev.id, name: ev.name };
 }
 
 export const events = new Hono<AppEnv>();
@@ -43,6 +58,7 @@ events.get('/', async (c) => {
     : [];
   return c.json({
     manager: mgr,
+    default_conditions: DEFAULT_CONDITIONS, // shown to guests anyway; the gate desk shows it too
     events: rows.map((e) => ({
       ...e,
       roles: roles.filter((r) => r.event_id === e.id).map(({ user_id, role, name }) => ({ user_id, role, name })),
@@ -60,8 +76,17 @@ events.get('/:id', async (c) => {
   if (!isManager(c) && !mine.length) return c.json({ error: 'You are not rostered on this event.' }, 403);
   const roles = (await c.env.DB.prepare(`SELECT r.user_id, r.role, u.name FROM event_roles r JOIN "user" u ON u.id = r.user_id WHERE r.event_id = ? ORDER BY r.role, u.name`).bind(id).all()).results;
   const items = (await c.env.DB.prepare('SELECT id, kind, title, body, updated_by, updated_at FROM event_items WHERE event_id = ? ORDER BY kind, id').bind(id).all()).results;
-  return c.json({ event: ev, roles, items, my_roles: mine, manager: isManager(c), gate_open: isManager(c) || gateWindowOpen(ev) });
+  return c.json({ event: ev, roles, items, my_roles: mine, manager: isManager(c), gate_open: isManager(c) || gateWindowOpen(ev), default_conditions: DEFAULT_CONDITIONS });
 });
+
+/** Gate window (minutes, up to 14 days before / 2 days after) and Conditions of Entry from an event form. */
+function gateSettings(b: any) {
+  return {
+    before: intIn(b.gate_open_before_min, 0, 14 * 1440, DEFAULT_OPEN_BEFORE_MIN),
+    after: intIn(b.gate_close_after_min, 0, 2 * 1440, 0),
+    conditions: typeof b.conditions === 'string' ? b.conditions.replace(/\r\n?/g, '\n').trim().slice(0, 40000) : '',
+  };
+}
 
 // Create / edit / delete: events managers only.
 const needManager = async (c: any, next: any) => (isManager(c) ? next() : c.json({ error: 'Only event managers can do this.' }, 403));
@@ -72,7 +97,9 @@ events.post('/', needManager, async (c) => {
   if (!name || !s || !e) return c.json({ error: 'Enter a name, start and end.' }, 400);
   if (e <= s) return c.json({ error: 'The end must be after the start.' }, 400);
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-  await c.env.DB.prepare('INSERT INTO events (id, name, site, starts_at, ends_at, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, name, str(b.site, 120), s, e, str(b.notes, 2000), c.get('user').id).run();
+  const g = gateSettings(b);
+  await c.env.DB.prepare('INSERT INTO events (id, name, site, starts_at, ends_at, notes, created_by, gate_open_before_min, gate_close_after_min, conditions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, name, str(b.site, 120), s, e, str(b.notes, 2000), c.get('user').id, g.before, g.after, g.conditions).run();
   await audit(c.env, actor(c), 'event.create', name, clientIp(c), c.get('user').id);
   return c.json({ id });
 });
@@ -80,7 +107,9 @@ events.put('/:id', needManager, async (c) => {
   const b: any = await c.req.json().catch(() => ({}));
   const name = str(b.name, 120), s = iso(b.starts_at), e = iso(b.ends_at);
   if (!name || !s || !e || e <= s) return c.json({ error: 'Enter a name and a valid start and end.' }, 400);
-  await c.env.DB.prepare('UPDATE events SET name = ?, site = ?, starts_at = ?, ends_at = ?, notes = ? WHERE id = ?').bind(name, str(b.site, 120), s, e, str(b.notes, 2000), c.req.param('id')).run();
+  const g = gateSettings(b);
+  await c.env.DB.prepare('UPDATE events SET name = ?, site = ?, starts_at = ?, ends_at = ?, notes = ?, gate_open_before_min = ?, gate_close_after_min = ?, conditions = ? WHERE id = ?')
+    .bind(name, str(b.site, 120), s, e, str(b.notes, 2000), g.before, g.after, g.conditions, c.req.param('id')).run();
   await audit(c.env, actor(c), 'event.update', name, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
 });

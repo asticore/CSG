@@ -295,12 +295,26 @@ select.ck-st[data-st=approved]{background:var(--g-bg);color:var(--g-t);border-co
 select.ck-st[data-st=conditional]{background:var(--w-bg);color:var(--w-t);border-color:transparent}
 select.ck-st[data-st=rejected]{background:var(--r-bg);color:var(--r-t);border-color:var(--r-line)}
 select.ck-st[data-st=pending_review]{background:var(--tag-bg);color:var(--tag-t);border-color:transparent}
+select.ck-sc{font-weight:650;font-size:12.5px;padding:5px 8px;border-radius:999px;min-width:130px;background:var(--w-bg);color:var(--w-t);border-color:transparent}
+select.ck-sc[data-sc=cleared]{background:var(--g-bg);color:var(--g-t);border-color:var(--g-line)}
+select.ck-sc[data-sc=flagged]{background:var(--r-bg);color:var(--r-t);border-color:var(--r-line)}
+.ok-t{color:var(--ok);font-weight:600}
+.ck-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.ck-fields>div{grid-column:1/-1}
+.ck-field{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.ck-field select{flex:none;min-width:120px}
+.ck-linkacts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.ck-linkrow{display:flex;gap:14px;align-items:flex-start}
+.ck-linkmain{flex:1;min-width:0}
+.ck-qr{flex:none;width:112px;height:112px;background:#fff;border-radius:8px;border:1px solid var(--line);padding:4px}
+.ck-linkbtn{border:0;background:none;padding:0;color:var(--blue);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline}
 .ck-linkform{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-top:10px}
 .ck-copyrow{display:flex;gap:8px;align-items:center;margin-top:10px}
 .ck-copyrow input{flex:1;min-width:0;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 .ck-link{margin-bottom:10px}
 .ck-link .top{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between}
 .ck-link .acts2{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.ck-link .acts2 a.b{text-decoration:none;color:inherit;display:inline-flex;align-items:center}
 .ck-det{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
 .ck-det>div{background:var(--alt);border:1px solid var(--line);border-radius:var(--r-s);padding:8px 11px;min-width:0}
 .ck-det .full{grid-column:1/-1}
@@ -420,6 +434,9 @@ button.b.ck-out:hover{background:var(--warn);filter:brightness(.92);border-color
   .grid2{grid-template-columns:1fr!important}
   #toast{left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));max-width:none}
   .ck-linkform{grid-template-columns:1fr}
+  .ck-fields{grid-template-columns:1fr}
+  .ck-linkrow{flex-direction:column-reverse}
+  .ck-qr{width:140px;height:140px}
   .ck-det{grid-template-columns:1fr}
   .ck-code{font-size:34px!important;letter-spacing:.25em}
   .ck-stat .n{font-size:30px}

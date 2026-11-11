@@ -195,7 +195,7 @@ describe('form builder API', () => {
     expect(cfg.pages).toHaveLength(1);
     expect(cfg.pages[0].items.map((i: any) => i.id)).toEqual(['fname', 'lname', 'email', 'phone']);
     const r = await lookup('A'.repeat(24), { f_fname: 'Ada', f_lname: 'Old', f_email: 'ada@example.com', f_phone: '0412 345 678' });
-    expect(r.json).toEqual({ result: 'received' });
+    expect(r.json).toMatchObject({ result: 'received', watch: expect.any(String) });
     expect(await env.DB.prepare('SELECT email, phone_digits, status FROM guests').first()).toMatchObject({ email: 'ada@example.com', phone_digits: '0412345678', status: 'pending_review' });
   });
 
@@ -210,7 +210,7 @@ describe('form builder API', () => {
 
     expect((await apply(slug, r.json.ref, { f_email: 'bo@example.com' })).json.error).toMatch(/Proof of address/);
     expect((await apply(slug, r.json.ref, { f_email: 'bo@example.com', [`f_${doc}`]: new File(['hello'], 'x.txt') })).json.error).toMatch(/photo .* or a PDF/);
-    expect((await apply(slug, r.json.ref, { f_email: 'bo@example.com', [`f_${doc}`]: PDF(), f_residence: '' })).json).toEqual({ result: 'received' });
+    expect((await apply(slug, r.json.ref, { f_email: 'bo@example.com', [`f_${doc}`]: PDF(), f_residence: '' })).json).toMatchObject({ result: 'received' });
 
     const g = await env.DB.prepare('SELECT * FROM guests').first<any>();
     expect(g).toMatchObject({ first_name: 'Bo', last_name: 'New', email: 'bo@example.com', phone_digits: '0400000001', status: 'pending_review', screening: '' });

@@ -78,6 +78,11 @@
           '<label>Page title (guests see this)<input type="text" id="link-title" maxlength="120" placeholder="e.g. Chanukah in the City: pre-event check"></label>' +
           '<label>Purpose<select id="link-kind"><option value="precheck">Pre-check (before the event)</option><option value="gate">On the day (at the gate)</option></select></label>' +
           '<label>Event<select id="link-event"><option value="">No event (standard Conditions of Entry)</option></select></label>' +
+          '<label class="full">Status when someone submits<select id="link-submit-status" aria-describedby="link-submit-help">' +
+            '<option value="pending_review">Pending review (the team approves each person)</option>' +
+            '<option value="approved">Approved automatically</option>' +
+            '<option value="conditional">Conditional automatically (extra questions at the gate)</option></select></label>' +
+          '<div class="full small mut" id="link-submit-help" style="margin-top:-4px">Applies to new people. Someone already on file only moves up from Pending review; nobody is moved down, and Flagged / Denied people stay that way. Family members always start as Pending review. Auto-approved people still show as Not screened until the team checks them.</div>' +
           '<label>Link start date<input type="datetime-local" id="link-opens" aria-describedby="link-time-help"></label>' +
           '<label>Link finish date<input type="datetime-local" id="link-closes" aria-describedby="link-time-help"></label>' +
           '<div class="full small mut" id="link-time-help">The link works from the start date until the finish date. Leave the start date empty to start now. Leave the finish date empty to finish a pre-check form when the event starts, or an on-the-day form when the gate closes (3 days if there is no event).</div>' +
@@ -325,7 +330,8 @@
         var st = linkState(l), url = location.origin + '/f/' + l.slug, qr = '/api/checkin/links/' + encodeURIComponent(l.slug) + '/qr.svg';
         var tag = st === 'live' ? TAG_OK : st === 'disabled' || st === 'opens later' ? TAG_WARN : TAG_BAD;
         return '<div class="card pad ck-link"><div class="ck-linkrow"><div class="ck-linkmain"><div class="top">' +
-          '<div><b>' + esc(l.label || 'Guest form') + '</b> <span class="tag ' + tag + '">' + esc(st) + '</span><span class="tag">' + (l.kind === 'precheck' ? 'Pre-check' : 'On the day') + '</span>' + (l.event_name ? '<span class="tag">' + esc(l.event_name) + '</span>' : '') + '</div></div>' +
+          '<div><b>' + esc(l.label || 'Guest form') + '</b> <span class="tag ' + tag + '">' + esc(st) + '</span><span class="tag">' + (l.kind === 'precheck' ? 'Pre-check' : 'On the day') + '</span>' + (l.event_name ? '<span class="tag">' + esc(l.event_name) + '</span>' : '') +
+            (l.submit_status === 'approved' ? '<span class="tag ' + TAG_OK + '">Auto-approves</span>' : l.submit_status === 'conditional' ? '<span class="tag ' + TAG_WARN + '">Auto-conditional</span>' : '') + '</div></div>' +
           (l.title ? '<div class="small" style="margin-top:4px">Page title: <b>' + esc(l.title) + '</b></div>' : '') +
           '<div class="small mut" style="margin-top:4px">' + (l.opens_at ? 'Link start date ' + esc(localDT(l.opens_at)) + ' &middot; ' : '') + 'Link finish date ' + esc(localDT(l.expires_at)) + '</div>' +
           '<div class="small" style="margin-top:4px">Asks for: ' + esc(layoutSummary(l.layout)) + '</div>' +
@@ -431,7 +437,7 @@
     $('link-save').innerHTML = ico('plus') + 'Create link';
     $('link-save').setAttribute('data-act', 'link-create');
     setHidden($('link-cancel'), true);
-    $('link-label').value = ''; $('link-title').value = ''; $('link-kind').value = 'precheck'; $('link-event').value = '';
+    $('link-label').value = ''; $('link-title').value = ''; $('link-kind').value = 'precheck'; $('link-event').value = ''; $('link-submit-status').value = 'pending_review';
     $('link-opens').value = ''; $('link-closes').value = '';
     state.layout = copyLayout(state.presets.basic || { pages: [{ title: '', items: [{ id: 'fname', required: true }, { id: 'lname', required: true }, { id: 'email', required: true }, { id: 'phone', required: true }] }] });
     renderBuilder();
@@ -449,6 +455,7 @@
     $('link-title').value = l.title || '';
     $('link-kind').value = l.kind === 'precheck' ? 'precheck' : 'gate';
     $('link-event').value = l.event_id || '';
+    $('link-submit-status').value = l.submit_status || 'pending_review';
     $('link-opens').value = toLocalInput(utc(l.opens_at));
     $('link-closes').value = toLocalInput(utc(l.expires_at));
     state.layout = copyLayout(l.layout);
@@ -467,7 +474,7 @@
     if (opens && closes && Date.parse(opens) >= Date.parse(closes)) return 'The link finish date must be after the link start date.';
     var layout = copyLayout(state.layout);
     layout.pages = layout.pages.filter(function (p, n) { return n === 0 || p.items.length; });
-    return { label: $('link-label').value.trim(), title: $('link-title').value.trim(), kind: kind, event_id: evId, layout: layout, opens_at: opens || '', expires_at: closes || '', hours: 72 };
+    return { label: $('link-label').value.trim(), title: $('link-title').value.trim(), kind: kind, event_id: evId, layout: layout, submit_status: $('link-submit-status').value, opens_at: opens || '', expires_at: closes || '', hours: 72 };
   }
   function copyText(text, btn) {
     var done = function () { if (!btn) return; var old = btn.textContent; btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = old; }, 1500); };

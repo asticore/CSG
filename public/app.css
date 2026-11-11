@@ -286,7 +286,7 @@ h3.sh{margin:18px 0 8px;font-size:16px}
 .ck-bulk label{display:inline-flex;align-items:center;gap:8px;margin:0}
 .ck-cb{width:34px;text-align:center}
 .ck-cb input{width:16px;height:16px;margin:0;cursor:pointer}
-tr.sel td{background:var(--soft)}
+tbody tr.sel>td{background:var(--soft)}
 .ck-search{position:relative;flex:1 1 260px;max-width:380px}
 .ck-search input{width:100%;padding-left:34px}
 .ck-search .ic{position:absolute;left:11px;top:50%;margin-top:-8px;color:var(--mut);pointer-events:none}

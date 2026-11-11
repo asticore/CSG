@@ -11,6 +11,9 @@ import qrcode from 'qrcode-generator';
 
 export const STATUSES = ['approved', 'conditional', 'rejected', 'pending_review'] as const;
 export const SCREENING = ['', 'cleared', 'flagged'];
+/** Statuses a form link may give people when they submit it. */
+export const SUBMIT_STATUSES = ['pending_review', 'approved', 'conditional'];
+const submitStatusOf = (v: unknown) => (SUBMIT_STATUSES.includes(v as string) ? (v as string) : 'pending_review');
 const RELS = ['Kid', 'Spouse', 'Parent', 'Uncle/Aunt', 'Relative'];
 const TOKEN_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols: no I, O, 0, 1
 const SLUG_RE = /^[A-Za-z0-9]{24}$/;
@@ -57,13 +60,13 @@ function imageType(b: Uint8Array): { ext: string; type: string } | null {
   return null;
 }
 
-type Link = { slug: string; label: string; kind: string; event_id: string | null; layout: Layout };
+type Link = { slug: string; label: string; kind: string; event_id: string | null; layout: Layout; submit_status: string };
 const LIVE_SQL = `active = 1 AND expires_at > datetime('now') AND (opens_at IS NULL OR opens_at <= datetime('now'))`;
 
 async function liveLink(env: Env, slug: string): Promise<Link | null> {
   if (!SLUG_RE.test(slug)) return null;
-  const r = await env.DB.prepare(`SELECT slug, label, kind, event_id, fields, layout FROM checkin_links WHERE slug = ? AND ${LIVE_SQL}`).bind(slug).first<any>();
-  return r ? { slug: r.slug, label: r.label, kind: r.kind, event_id: r.event_id, layout: linkLayout(r.layout, r.fields) } : null;
+  const r = await env.DB.prepare(`SELECT slug, label, kind, event_id, fields, layout, submit_status FROM checkin_links WHERE slug = ? AND ${LIVE_SQL}`).bind(slug).first<any>();
+  return r ? { slug: r.slug, label: r.label, kind: r.kind, event_id: r.event_id, layout: linkLayout(r.layout, r.fields), submit_status: submitStatusOf(r.submit_status) } : null;
 }
 /** live = open now; soon = enabled but its start date has not come yet; dead = expired, disabled or unknown. */
 export async function linkState(env: Env, slug: string): Promise<'live' | 'soon' | 'dead'> {
@@ -106,7 +109,7 @@ publicForm.get('/:slug/config', async (c) => {
 });
 
 publicForm.use('/:slug/*', async (c, next) => {
-  if (c.req.path.endsWith('/config')) return next();
+  if (c.req.path.endsWith('/config') || c.req.path.endsWith('/status')) return next(); // status keeps working after the link closes
   const l = await liveLink(c.env, c.req.param('slug'));
   if (!l) return c.json({ error: 'This form link has expired or is not valid.' }, 404);
   c.set('link', l);
@@ -119,15 +122,15 @@ type Answer = { id: string; value: string };
  * apply = new person (page 1 answers kept in `first`); review = flagged person asked for more; missing = returning person
  * asked only for required fields with nothing on file (`only`); family = approved person adding family.
  */
-type Pending = { fname: string; lname: string; email: string; phone: string; pd: string; guestId?: string; mode: 'apply' | 'review' | 'missing' | 'family'; first?: { cols: Record<string, string>; answers: Answer[] }; only?: string[] };
+type Pending = { fname: string; lname: string; email: string; phone: string; pd: string; guestId?: string; mode: 'apply' | 'review' | 'missing' | 'family' | 'watch'; first?: { cols: Record<string, string>; answers: Answer[] }; only?: string[] };
 
 /** Form actions go into the same movements log as check-ins (non-check-in action types). */
 const logForm = (env: Env, guestId: string, token: string, name: string, action: string, status: string, detail: string) =>
   env.DB.prepare('INSERT INTO gate_logs (guest_id, token, guest_name, action, status_at_time, operator_name, detail) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(guestId, token, name, action, status, 'Guest form', detail).run();
 
-async function newRef(env: Env, slug: string, p: Pending) {
+async function newRef(env: Env, slug: string, p: Pending, minutes = 60) {
   const ref = randomSlug(32);
-  await env.DB.prepare('INSERT INTO checkin_pending (ref, link_slug, data, expires_at) VALUES (?, ?, ?, ?)').bind(ref, slug, JSON.stringify(p), Date.now() + 60 * 60_000).run();
+  await env.DB.prepare('INSERT INTO checkin_pending (ref, link_slug, data, expires_at) VALUES (?, ?, ?, ?)').bind(ref, slug, JSON.stringify(p), Date.now() + minutes * 60_000).run();
   return ref;
 }
 async function takeRef(env: Env, slug: string, ref: string, modes: Pending['mode'][]): Promise<Pending | null> {
@@ -344,18 +347,54 @@ async function missingFor(env: Env, g: any, L: Layout, defs: Map<string, FieldDe
 
 /** What the guest sees once identity and required details are settled. Rejected is never shown: it asks for more information. */
 async function outcome(env: Env, slug: string, g: Guest, p: Pending, L: Layout) {
-  if (g.status === 'rejected') return L.pages.length > 1 ? { result: 'more_info', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'review', first: undefined, only: undefined }) } : { result: 'pending' };
+  if (g.status === 'rejected') return L.pages.length > 1 ? { result: 'more_info', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'review', first: undefined, only: undefined }) } : { result: 'pending', watch: await watchRef(env, slug, p, g.id) };
   if (g.status === 'conditional') return { result: 'conditional', name: `${g.first_name} ${g.last_name}` };
-  if (g.status === 'pending_review') return { result: 'pending' };
+  if (g.status === 'pending_review') return { result: 'pending', watch: await watchRef(env, slug, p, g.id) };
   const fam = (await env.DB.prepare('SELECT first_name, last_name, token, family_rel, status FROM guests WHERE parent_id = ? ORDER BY created_at').bind(g.id).all<any>()).results;
   const members = [{ name: `${g.first_name} ${g.last_name}`, token: g.token, rel: 'Primary', status: 'approved' }]
     .concat(fam.map((r) => ({ name: `${r.first_name} ${r.last_name}`, token: r.status === 'approved' ? r.token : '', rel: r.family_rel || 'Relative', status: r.status })));
   return { result: 'approved', members, ref: modeOf(L, 'family') === 'off' ? null : await newRef(env, slug, { ...p, guestId: g.id, mode: 'family', first: undefined, only: undefined }) };
 }
 
+/** Lets the waiting page ask for this person's status (every 30 seconds) for a few hours. */
+const WATCH_MINUTES = 4 * 60;
+const watchRef = (env: Env, slug: string, p: Pending, guestId: string) =>
+  newRef(env, slug, { fname: p.fname, lname: p.lname, email: p.email, phone: p.phone, pd: p.pd, guestId, mode: 'watch' }, WATCH_MINUTES);
+
+/**
+ * The form's "status on submit" setting for someone already on file: only a person still pending review moves up.
+ * Approved / conditional people are never moved down, and rejected people are never let in by a form.
+ */
+async function applySubmitStatus(env: Env, g: Guest, link: Link) {
+  if (g.status !== 'pending_review' || link.submit_status === 'pending_review') return;
+  await env.DB.prepare(`UPDATE guests SET status = ?, updated_at = datetime('now') WHERE id = ? AND status = 'pending_review'`).bind(link.submit_status, g.id).run();
+  await logForm(env, g.id, g.token, `${g.first_name} ${g.last_name}`, 'STATUS SET BY FORM', link.submit_status, `Form "${link.label}" gives ${link.submit_status.replace('_', ' ')} on submit`);
+  g.status = link.submit_status;
+}
+
+/** What a brand-new person sees: the result for the form's status on submit, or "received" (and the waiting page checks back). */
+async function newPersonResult(env: Env, slug: string, g: Guest, p: Pending, L: Layout) {
+  if (g.status === 'pending_review') return { result: 'received', watch: await watchRef(env, slug, p, g.id) };
+  return outcome(env, slug, g, p, L);
+}
+
+// The waiting page asks here every 30 seconds while someone is pending review. Never reveals a rejection.
+publicForm.get('/:slug/status', async (c) => {
+  const env = c.env, slug = c.req.param('slug'), ref = str(c.req.query('ref'), 40);
+  if (!SLUG_RE.test(slug) || !ref) return c.json({ result: 'stopped' });
+  const p = await takeRef(env, slug, ref, ['watch']);
+  const g = p?.guestId ? await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<Guest>() : null;
+  if (!p || !g) return c.json({ result: 'stopped' });
+  if (g.status === 'pending_review' || g.status === 'rejected') return c.json({ result: 'pending', watch: ref });
+  const l = await env.DB.prepare('SELECT fields, layout FROM checkin_links WHERE slug = ?').bind(slug).first<any>();
+  if (!l) return c.json({ result: 'stopped' });
+  await dropRef(env, ref);
+  return c.json(await outcome(env, slug, g, p, linkLayout(l.layout, l.fields)));
+});
+
 // Page 1: identity (+ any other page-1 fields) and the mandatory consent. No uploads here.
 publicForm.post('/:slug/lookup', async (c) => {
-  const env = c.env, ip = clientIp(c), slug = c.req.param('slug'), L = c.get('link').layout;
+  const env = c.env, ip = clientIp(c), slug = c.req.param('slug'), link = c.get('link'), L = link.layout, st = link.submit_status;
   if (await throttled(env, `pub:${ip}`, 12, 600)) return c.json({ error: 'Too many attempts from this device. Please wait 10 minutes.' }, 429);
   const b: any = await c.req.json().catch(() => null);
   if (!b || str(b.website, 100)) return c.json({ error: 'Invalid form.' }, 400); // honeypot
@@ -379,11 +418,12 @@ publicForm.post('/:slug/lookup', async (c) => {
   if (!g) {
     if (L.pages.length === 1) {
       // One-page form: these details are the whole application.
-      const ng = await insertGuest(env, { ...col.cols, first_name: fname, last_name: lname, email, phone, phone_digits: pd, status: 'pending_review', is_primary: 1, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
+      const ng = await insertGuest(env, { ...col.cols, first_name: fname, last_name: lname, email, phone, phone_digits: pd, status: st, is_primary: 1, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
       await putAnswers(env, ng.id, slug, col.answers, []);
       await markForm(env, ng.id, slug, false);
-      await logForm(env, ng.id, ng.token, `${fname} ${lname}`, 'FORM SUBMITTED', 'pending_review', `${consent}; new applicant`);
-      return c.json({ result: 'received' });
+      await logForm(env, ng.id, ng.token, `${fname} ${lname}`, 'FORM SUBMITTED', st, `${consent}; new applicant${st !== 'pending_review' ? `; status set by form: ${st}` : ''}`);
+      const ngr = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(ng.id).first<Guest>();
+      return c.json(await newPersonResult(env, slug, ngr!, p, L));
     }
     await logForm(env, '', '', `${fname} ${lname}`, 'FORM SUBMITTED', 'not found', consent);
     return c.json({ result: 'more_info', ref: await newRef(env, slug, p) });
@@ -396,13 +436,14 @@ publicForm.post('/:slug/lookup', async (c) => {
     const missing = await missingFor(env, g, L, defs);
     if (missing.length) return c.json({ result: 'need_more', fields: missing, ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'missing', first: undefined, only: missing }) });
   }
+  await applySubmitStatus(env, g, link);
   return c.json(await outcome(env, slug, g, p, L));
 });
 
 // Later pages: new applicants (all later pages), flagged people (asked for more instead of being told),
 // and returning people with required details missing (only those fields).
 publicForm.post('/:slug/apply', async (c) => {
-  const env = c.env, ip = clientIp(c), slug = c.req.param('slug'), L = c.get('link').layout;
+  const env = c.env, ip = clientIp(c), slug = c.req.param('slug'), link = c.get('link'), L = link.layout, st = link.submit_status;
   if (await throttled(env, `pubapply:${ip}`, 6, 600)) return c.json({ error: 'Too many attempts from this device. Please wait 10 minutes.' }, 429);
   let f: FormData;
   try { f = await c.req.formData(); } catch { return c.json({ error: 'Invalid form.' }, 400); }
@@ -420,9 +461,9 @@ publicForm.post('/:slug/apply', async (c) => {
     const cols = { ...(p.first?.cols || {}), ...col.cols };
     const email = cols.email || p.email, phone = cols.phone || p.phone;
     const keys = col.licence ? await putLicence(env, col.licence) : null;
-    const ng = await insertGuest(env, { ...cols, first_name: p.fname, last_name: p.lname, email, phone, phone_digits: digits(phone), status: 'pending_review', is_primary: 1, license_r2_key: keys?.front ?? null, license_back_r2_key: keys?.back ?? null, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
+    const ng = await insertGuest(env, { ...cols, first_name: p.fname, last_name: p.lname, email, phone, phone_digits: digits(phone), status: st, is_primary: 1, license_r2_key: keys?.front ?? null, license_back_r2_key: keys?.back ?? null, source: 'form', link_slug: slug, terms_accepted_at: new Date().toISOString() });
     await putAnswers(env, ng.id, slug, [...(p.first?.answers || []), ...col.answers], col.files);
-    g = { id: ng.id, token: ng.token, status: 'pending_review', email, phone };
+    g = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(ng.id).first<any>();
   } else {
     g = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<any>();
     if (!g) return c.json({ error: 'Please start again.' }, 400);
@@ -433,8 +474,9 @@ publicForm.post('/:slug/apply', async (c) => {
   await markForm(env, g.id, slug, true);
   if (col.family) await addFamily(env, col.family, slug, { id: g.id, email: g.email || p.email, phone: g.phone || p.phone, pd: digits(g.phone || p.phone) });
   const what = [col.licence ? 'Licence front+back' : 'Details', col.files.length ? `${col.files.length} file(s)` : '', col.family?.fam.length ? `${col.family.fam.length} family member(s)` : ''].filter(Boolean).join('; ');
-  await logForm(env, g.id, g.token, `${p.fname} ${p.lname}`, 'MORE INFO SUBMITTED', g.status, what);
-  if (p.mode === 'missing') return c.json(await outcome(env, slug, g, p, L));
+  await logForm(env, g.id, g.token, `${p.fname} ${p.lname}`, 'MORE INFO SUBMITTED', g.status, what + (p.mode === 'apply' && st !== 'pending_review' ? `; status set by form: ${st}` : ''));
+  if (p.mode === 'missing') { await applySubmitStatus(env, g, link); return c.json(await outcome(env, slug, g, p, L)); }
+  if (p.mode === 'apply') return c.json(await newPersonResult(env, slug, g, p, L));
   return c.json({ result: 'received' });
 });
 
@@ -714,7 +756,7 @@ checkinAdmin.get('/movements', async (c) => {
   if (/^\d{4}-\d{2}-\d{2}$/.test(from)) { where.push('timestamp >= ?'); args.push(from); }
   if (/^\d{4}-\d{2}-\d{2}$/.test(to)) { where.push(`timestamp < date(?, '+1 day')`); args.push(to); }
   const r = await c.env.DB.prepare(`SELECT id, timestamp, token, guest_name, action, status_at_time, operator_name, detail FROM gate_logs ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 2000`).bind(...args).all();
-  return c.json({ rows: r.results, actions: ['CHECK IN', 'CHECK OUT', 'DENIED', 'FORM SUBMITTED', 'LICENCE UPLOADED', 'MORE INFO SUBMITTED', 'FAMILY ADDED'] });
+  return c.json({ rows: r.results, actions: ['CHECK IN', 'CHECK OUT', 'DENIED', 'FORM SUBMITTED', 'LICENCE UPLOADED', 'MORE INFO SUBMITTED', 'FAMILY ADDED', 'STATUS SET BY FORM'] });
 });
 
 // Events to attach a form link to (recent and upcoming), for people with the check-in page.
@@ -725,7 +767,7 @@ checkinAdmin.get('/events', async (c) => {
 
 checkinAdmin.get('/links', async (c) => {
   const r = await c.env.DB.prepare(
-    `SELECT l.slug, l.label, l.kind, l.event_id, e.name AS event_name, l.title, l.fields, l.layout, l.opens_at, l.expires_at, l.active, l.submissions, l.created_at,
+    `SELECT l.slug, l.label, l.kind, l.event_id, e.name AS event_name, l.title, l.submit_status, l.fields, l.layout, l.opens_at, l.expires_at, l.active, l.submissions, l.created_at,
             (l.active = 1 AND l.expires_at > datetime('now') AND (l.opens_at IS NULL OR l.opens_at <= datetime('now'))) AS live,
             (l.active = 1 AND l.opens_at > datetime('now')) AS soon,
             (SELECT COUNT(*) FROM guest_forms f WHERE f.link_slug = l.slug) AS people,
@@ -800,7 +842,8 @@ async function linkSettings(env: Env, b: any, prev: Layout | null = null) {
   }
   if (opens && opens >= expires) return 'The link finish date must be after the link start date.';
   if (expires <= new Date().toISOString().slice(0, 19).replace('T', ' ')) return 'The link finish date has already passed. Pick a later date (or disable the link instead).';
-  return { label: str(b.label, 80) || (kind === 'precheck' ? 'Pre-check form' : 'Guest form'), title, kind, eventId, layout: JSON.stringify(layout), opens, expires };
+  if (b.submit_status !== undefined && !SUBMIT_STATUSES.includes(b.submit_status)) return 'Pick the status people get when they submit.';
+  return { label: str(b.label, 80) || (kind === 'precheck' ? 'Pre-check form' : 'Guest form'), title, kind, eventId, layout: JSON.stringify(layout), opens, expires, submitStatus: submitStatusOf(b.submit_status) };
 }
 
 checkinAdmin.post('/links', async (c) => {
@@ -808,9 +851,9 @@ checkinAdmin.post('/links', async (c) => {
   const v = await linkSettings(c.env, b);
   if (typeof v === 'string') return c.json({ error: v }, 400);
   const slug = randomSlug(24);
-  await c.env.DB.prepare(`INSERT INTO checkin_links (slug, label, title, kind, event_id, layout, opens_at, expires_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(slug, v.label, v.title, v.kind, v.eventId, v.layout, v.opens, v.expires, c.get('user').id).run();
-  await audit(c.env, actor(c), 'checkin.link-create', `${v.label} (${v.kind}, until ${v.expires} UTC)`, clientIp(c), c.get('user').id);
+  await c.env.DB.prepare(`INSERT INTO checkin_links (slug, label, title, kind, event_id, layout, opens_at, expires_at, submit_status, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(slug, v.label, v.title, v.kind, v.eventId, v.layout, v.opens, v.expires, v.submitStatus, c.get('user').id).run();
+  await audit(c.env, actor(c), 'checkin.link-create', `${v.label} (${v.kind}, until ${v.expires} UTC, on submit: ${v.submitStatus})`, clientIp(c), c.get('user').id);
   return c.json({ slug, url: `${new URL(c.req.url).origin}/f/${slug}` });
 });
 checkinAdmin.patch('/links/:slug', async (c) => {
@@ -821,10 +864,10 @@ checkinAdmin.patch('/links/:slug', async (c) => {
     if (!cur) return c.json({ error: 'Not found' }, 404);
     const v = await linkSettings(c.env, b.settings, linkLayout(cur.layout, cur.fields));
     if (typeof v === 'string') return c.json({ error: v }, 400);
-    const r = await c.env.DB.prepare('UPDATE checkin_links SET label = ?, title = ?, kind = ?, event_id = ?, layout = ?, opens_at = ?, expires_at = ? WHERE slug = ?')
-      .bind(v.label, v.title, v.kind, v.eventId, v.layout, v.opens, v.expires, slug).run();
+    const r = await c.env.DB.prepare('UPDATE checkin_links SET label = ?, title = ?, kind = ?, event_id = ?, layout = ?, opens_at = ?, expires_at = ?, submit_status = ? WHERE slug = ?')
+      .bind(v.label, v.title, v.kind, v.eventId, v.layout, v.opens, v.expires, v.submitStatus, slug).run();
     if (!r.meta.changes) return c.json({ error: 'Not found' }, 404);
-    await audit(c.env, actor(c), 'checkin.link-edit', `${v.label} (${v.kind}, until ${v.expires} UTC)`, clientIp(c), c.get('user').id);
+    await audit(c.env, actor(c), 'checkin.link-edit', `${v.label} (${v.kind}, until ${v.expires} UTC, on submit: ${v.submitStatus})`, clientIp(c), c.get('user').id);
     return c.json({ ok: true });
   }
   await c.env.DB.prepare('UPDATE checkin_links SET active = ? WHERE slug = ?').bind(b.active ? 1 : 0, slug).run();

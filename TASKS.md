@@ -4,11 +4,11 @@ Open items to come back to. Tick them off (`[x]`) in the PR that finishes them.
 
 ## Security follow-ups (owner action needed)
 - [ ] Rotate `BETTER_AUTH_SECRET`: run `openssl rand -base64 48` locally, paste into GitHub secret `BETTER_AUTH_SECRET`, re-run the Deploy workflow (everyone signs in again).
-- [ ] Delete the `SETUP_TOKEN` GitHub secret (first admin already exists).
-- [ ] Protect `main` (GitHub -> Settings -> Branches): require a pull request and review from code owners.
-- [ ] Cloudflare Access in front of `csg.australianjews.com` (email one-time PIN) - Claude can do this once a working Cloudflare API token is saved on the `csg` cloud environment (needs Access: Apps and Policies Edit).
-- [ ] Cloudflare rate-limit rule on `/api/auth/*` (needs Zone WAF Edit on the same token).
-- [ ] Revoke the Cloudflare API token used by Claude once the above are done.
+- [ ] Delete `SETUP_TOKEN` in both places (first admin already exists): the GitHub secret, and the copy in the Worker (Cloudflare -> Workers & Pages -> csg -> Settings -> Variables and Secrets).
+- [ ] Protect `main` (GitHub -> Settings -> Branches): require a pull request and the `check` status check, block force pushes. Leave approvals and code-owner review off while you are the only collaborator (GitHub never lets an author approve their own PR); turn them on when a second person joins.
+- [ ] Cloudflare Access in front of `csg.australianjews.com` (email one-time PIN). Every login's email must be on the allow list (Free plan: 50 people), and the public form paths need a Bypass app (`f/*`, `api/public/form/*`, `checkin/form.js`, `checkin/checkin.css`, `checkin/lucide.min.js`, `theme.js`, `favicon.svg`, `brand/logo`). Claude can do this once a Cloudflare API token is saved on the `csg` cloud environment (needs Access: Apps and Policies Edit).
+- [x] Rate limit on sign-in: Workers rate limiter `AUTH_LIMIT` (5 POSTs per IP per 10 s on `/api/auth/sign-in/email` and `/api/setup`), in front of the per-account lockout. An extra Cloudflare WAF rule is optional.
+- [ ] Revoke any Cloudflare API token made for Claude once the above are done (never the `CLOUDFLARE_API_TOKEN` that Deploy uses).
 
 ## Product
 - [ ] Event check-in: grant access in Settings -> Page permissions ("Event check-in: admin console" for admins, "on-the-ground team" for gate staff, incl. volunteer logins). Both start owner-only.

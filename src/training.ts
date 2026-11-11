@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import type { AppEnv } from './types';
 import { actor, audit, clientIp, str } from './util';
-import { STARTER_MODULES } from './training-starter';
 import { ROLES } from './events';
 import type { Env } from './types';
 import { fallbackRole } from './pages';
@@ -166,15 +165,6 @@ trainingAdmin.post('/', async (c) => {
   if (gone.length) await c.env.FILES.delete(gone);
   await audit(c.env, actor(c), 'training.save', title, clientIp(c), c.get('user').id);
   return c.json({ id });
-});
-// Install the role starter modules. Existing modules with the same id (including edited ones) are left alone.
-trainingAdmin.post('/starter', async (c) => {
-  const res = await c.env.DB.batch(STARTER_MODULES.map((m) => c.env.DB.prepare(
-    `INSERT OR IGNORE INTO training_modules (id, title, body, quiz, sort, active, updated_at) VALUES (?, ?, ?, ?, ?, 1, datetime('now'))`,
-  ).bind(m.id, m.title, m.body, JSON.stringify(cleanQuiz(m.quiz)), m.sort)));
-  const added = res.reduce((n, r) => n + (r.meta.changes || 0), 0);
-  await audit(c.env, actor(c), 'training.starter', `${added} module(s) added`, clientIp(c), c.get('user').id);
-  return c.json({ added });
 });
 // Upload a picture for a module (multipart field "image"; PNG, JPEG or WebP up to 5 MB). Returns the key to put in the module's media.
 trainingAdmin.post('/image', async (c) => {

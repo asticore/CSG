@@ -174,6 +174,8 @@
     var f = o.querySelector('input,textarea'); if (f) f.focus();
     return o;
   }
+  /** Standard Conditions of Entry (sent by the server with the event list and each event). */
+  function stdConditions() { return (detail && detail.default_conditions) || (list && list.default_conditions) || ''; }
   function eventForm(e) {
     var s = e ? D(e.starts_at) : null, n = e ? D(e.ends_at) : null;
     return '<h2>' + (e ? 'Edit event' : 'New event') + '</h2>' +
@@ -187,9 +189,9 @@
       '<div class="row2"><label class="fld">Gate opens (hours before start)<input id="evf-open" type="number" min="0" max="336" step="0.25" value="' + (openMin(e) / 60) + '"></label>' +
       '<label class="fld">Gate closes (hours after end)<input id="evf-close" type="number" min="0" max="48" step="0.25" value="' + (closeMin(e) / 60) + '"></label></div>' +
       '<div class="small mut" style="margin-bottom:8px">Rostered team members can use the gate desk for this event only inside this window.</div>' +
-      '<label class="fld">Conditions of Entry<textarea id="evf-conditions" rows="8" maxlength="40000" placeholder="Leave empty to use the standard Conditions of Entry.">' + esc(e ? e.conditions : '') + '</textarea></label>' +
-      '<div class="small mut" style="margin-bottom:8px">Guests must accept these on every form linked to this event. Leave a blank line between paragraphs; start a line with "# " for a heading. ' +
-        '<button type="button" class="ev-linkbtn" data-act="cond-standard">Start from the standard text</button></div>' +
+      '<label class="fld">Conditions of Entry<textarea id="evf-conditions" rows="8" maxlength="40000" placeholder="Leave empty to use the standard Conditions of Entry.">' + esc((e && e.conditions) || stdConditions()) + '</textarea></label>' +
+      '<div class="small mut" style="margin-bottom:8px">Starts with the standard text: change anything that is different for this event. Guests must accept these on every form linked to this event. Leave a blank line between paragraphs; start a line with "# " for a heading. ' +
+        '<button type="button" class="ev-linkbtn" data-act="cond-standard">Reset to the standard text</button></div>' +
       '<div class="ev-err" id="evf-err" role="alert"></div>' +
       '<div class="acts"><button type="button" class="b" data-act="modal-close">Cancel</button><button type="button" class="b p" data-act="event-save" data-id="' + esc(e ? e.id : '') + '">' + (e ? 'Save' : 'Create event') + '</button></div>';
   }
@@ -205,6 +207,8 @@
     if (cb !== '' && (isNaN(+cb) || +cb < 0 || +cb > 48)) { err.textContent = 'Gate closing: 0 to 48 hours after the end.'; return; }
     var body = { name: name, site: v('site').trim(), starts_at: a.toISOString(), ends_at: b.toISOString(), notes: v('notes').trim(),
       gate_open_before_min: ob === '' ? 360 : Math.round(+ob * 60), gate_close_after_min: cb === '' ? 0 : Math.round(+cb * 60), conditions: v('conditions').trim() };
+    // Unchanged standard text is stored as blank, so the event keeps following the standard text if it is updated later.
+    if (body.conditions === stdConditions().trim()) body.conditions = '';
     var r = await api(id ? 'PUT' : 'POST', id ? '/api/events/' + encodeURIComponent(id) : '/api/events', body);
     if (!r.ok) { err.textContent = r.data.error || 'Could not save.'; return; }
     closeModal(); toast(id ? 'Event saved' : 'Event created');
@@ -242,7 +246,7 @@
         case 'cond-standard':
           var ta = root.querySelector('#evf-conditions');
           if (ta.value.trim() && !confirm('Replace the text in the box with the standard Conditions of Entry?')) break;
-          ta.value = (detail && detail.default_conditions) || (list && list.default_conditions) || '';
+          ta.value = stdConditions();
           break;
         case 'conditions': openModal(conditionsView(detail.event.conditions || detail.default_conditions, detail.event.name)); break;
         case 'event-save': await saveEvent(b.getAttribute('data-id')); break;

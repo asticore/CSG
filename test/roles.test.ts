@@ -31,7 +31,7 @@ describe('page permissions (pagesFor)', () => {
   });
   it('combines role grants and per-login grants', async () => {
     const p = await pagesFor(env, user('manager', 'user'));
-    expect([...p].sort()).toEqual(['events', 'gate']);
+    expect([...p].sort()).toEqual(['events', 'events_edit', 'gate']);
   });
   it('never gives a volunteer an admin-only page, whatever page_access says', async () => {
     await grant(env, 'user:vol', 'users');
@@ -114,6 +114,44 @@ describe('seeing events', () => {
     const r = await call('GET', '/api/events/ev', 'vol');
     expect(r.status).toBe(200);
     expect(r.json.my_roles).toEqual(['duty_officer']);
+  });
+});
+
+describe('Events view only (Protectors)', () => {
+  const body = { name: 'Gala', starts_at: '2026-12-01T08:00:00Z', ends_at: '2026-12-01T12:00:00Z' };
+  beforeEach(async () => { await grant(env, 'user:vol', 'events'); });
+
+  it('shows a viewer every event and its details, without manager powers', async () => {
+    const r = await call('GET', '/api/events', 'vol');
+    expect(r.json.manager).toBe(false);
+    expect(r.json.events.map((e: any) => e.id).sort()).toEqual(['ev', 'ev2']);
+    const d = await call('GET', '/api/events/ev2', 'vol'); // not tagged to ev2
+    expect(d.status).toBe(200);
+    expect(d.json.manager).toBe(false);
+    expect(d.json.event.name).toBe('Event ev2');
+  });
+
+  it('does not let a viewer add, edit, delete, assign or write documents on events they hold no role in', async () => {
+    expect((await call('POST', '/api/events', 'vol', { body })).status).toBe(403);
+    expect((await call('PUT', '/api/events/ev2', 'vol', { body })).status).toBe(403);
+    expect((await call('PUT', '/api/events/ev2/roles', 'vol', { body: { assignments: [] } })).status).toBe(403);
+    expect((await call('DELETE', '/api/events/ev2', 'vol')).status).toBe(403);
+    for (const kind of ['runsheet', 'list', 'sitrep']) expect((await call('POST', '/api/events/ev2/items', 'vol', { body: { kind, title: 'T', body: 'B' } })).status).toBe(403);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE id = 'ev2'").first('n')).toBe(1);
+  });
+
+  it('does not open the gate outside the window just because they can view', async () => {
+    await addEvent(env, 'later', new Date(Date.now() + 48 * HOUR), new Date(Date.now() + 50 * HOUR), [['vol', 'team']]);
+    const r = await call('GET', '/api/events', 'vol');
+    expect(r.json.events.find((e: any) => e.id === 'later').gate_open).toBe(false);
+    // ev2 is running inside its window, but vol is not rostered on it: viewing does not open its gate.
+    expect(r.json.events.find((e: any) => e.id === 'ev2').gate_open).toBe(false);
+    expect((await call('GET', '/api/events/ev2', 'vol')).json.gate_open).toBe(false);
+    expect((await call('GET', '/api/gate/stats', 'vol', { eventId: 'ev2' })).status).toBe(403);
+  });
+
+  it('keeps the events report for managers only', async () => {
+    expect((await call('GET', '/api/reports/events', 'vol')).status).toBe(403);
   });
 });
 

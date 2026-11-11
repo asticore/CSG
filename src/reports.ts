@@ -3,7 +3,7 @@ import type { AppEnv } from './types';
 
 /**
  * Reports (Admin -> Reports). Each report needs the page whose data it shows, so page permissions carry over:
- *  - events:  'events' page (events, roles filled, clocked hours, gate check-ins per event)
+ *  - events:  'events_edit' permission (events, roles filled, clocked hours, gate check-ins per event)
  *  - checkin: 'checkin' page (form links, sign-ups by entry status and screening, gate activity)
  *  - clock:   'roster' or 'hours' page (clocked hours per person, like the Hours summary)
  * Roster, Hours and Review spreadsheets are built in the browser from roster data, as before.
@@ -26,7 +26,7 @@ const badRange = (c: any) => c.json({ error: 'Choose a valid date range (from mu
 const hrs = (n: unknown) => Math.round((Number(n) || 0) * 100) / 100;
 
 reports.get('/events', async (c) => {
-  if (!hasAny(c, ['events'])) return forbidden(c);
+  if (!hasAny(c, ['events_edit'])) return forbidden(c);
   const R = range(c.req.query('from'), c.req.query('to'));
   if (!R) return badRange(c);
   const db = c.env.DB, now = new Date().toISOString();

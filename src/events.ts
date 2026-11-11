@@ -19,8 +19,10 @@ export function spanText(min: number) {
 const intIn = (v: unknown, lo: number, hi: number, dflt: number) => { const n = Math.round(Number(v)); return v === '' || v == null || !Number.isFinite(n) ? dflt : Math.min(Math.max(n, lo), hi); };
 
 const iso = (v: unknown) => { const d = new Date(String(v ?? '')); return isNaN(d.getTime()) ? null : d.toISOString(); };
-/** Managers (the 'events' page, incl. the owner) see and edit every event. */
-const isManager = (c: any) => c.get('pages').has('events');
+/** Managers (the 'events_edit' permission, incl. the owner) create, edit and delete events and assign roles. */
+const isManager = (c: any) => c.get('pages').has('events_edit');
+/** Viewers (the 'events' page, or a manager) see every event and its details, read only. */
+const canViewAll = (c: any) => isManager(c) || c.get('pages').has('events');
 
 async function myRoles(env: Env, eventId: string, userId: string): Promise<string[]> {
   return (await env.DB.prepare('SELECT role FROM event_roles WHERE event_id = ? AND user_id = ?').bind(eventId, userId).all<{ role: string }>()).results.map((r) => r.role);
@@ -47,10 +49,10 @@ export async function gateEvent(c: any, eventId: string): Promise<{ id: string; 
 
 export const events = new Hono<AppEnv>();
 
-// Events I can see: managers see all (last 30 days onwards); others see the events they are tagged to.
+// Events I can see: managers and viewers see all (last 30 days onwards); others see the events they are tagged to.
 events.get('/', async (c) => {
   const u = c.get('user'), mgr = isManager(c);
-  const rows = mgr
+  const rows = canViewAll(c)
     ? (await c.env.DB.prepare(`SELECT * FROM events WHERE ends_at >= ? ORDER BY starts_at LIMIT 300`).bind(new Date(Date.now() - 30 * 86400_000).toISOString()).all<any>()).results
     : (await c.env.DB.prepare(`SELECT DISTINCT e.* FROM events e JOIN event_roles r ON r.event_id = e.id WHERE r.user_id = ? AND e.ends_at >= ? ORDER BY e.starts_at`).bind(u.id, new Date(Date.now() - 7 * 86400_000).toISOString()).all<any>()).results;
   const roles = rows.length
@@ -63,7 +65,8 @@ events.get('/', async (c) => {
       ...e,
       roles: roles.filter((r) => r.event_id === e.id).map(({ user_id, role, name }) => ({ user_id, role, name })),
       my_roles: roles.filter((r) => r.event_id === e.id && r.user_id === u.id).map((r) => r.role),
-      gate_open: mgr || gateWindowOpen(e),
+      // Viewing an event does not open its gate: only managers and people rostered on it (inside the window).
+      gate_open: mgr || (roles.some((r) => r.event_id === e.id && r.user_id === u.id) && gateWindowOpen(e)),
     })),
   });
 });
@@ -73,10 +76,10 @@ events.get('/:id', async (c) => {
   const ev = await c.env.DB.prepare('SELECT * FROM events WHERE id = ?').bind(id).first<any>();
   if (!ev) return c.json({ error: 'Not found' }, 404);
   const mine = await myRoles(c.env, id, u.id);
-  if (!isManager(c) && !mine.length) return c.json({ error: 'You are not rostered on this event.' }, 403);
+  if (!canViewAll(c) && !mine.length) return c.json({ error: 'You are not rostered on this event.' }, 403);
   const roles = (await c.env.DB.prepare(`SELECT r.user_id, r.role, u.name FROM event_roles r JOIN "user" u ON u.id = r.user_id WHERE r.event_id = ? ORDER BY r.role, u.name`).bind(id).all()).results;
   const items = (await c.env.DB.prepare('SELECT id, kind, title, body, updated_by, updated_at FROM event_items WHERE event_id = ? ORDER BY kind, id').bind(id).all()).results;
-  return c.json({ event: ev, roles, items, my_roles: mine, manager: isManager(c), gate_open: isManager(c) || gateWindowOpen(ev), default_conditions: DEFAULT_CONDITIONS });
+  return c.json({ event: ev, roles, items, my_roles: mine, manager: isManager(c), gate_open: isManager(c) || (mine.length > 0 && gateWindowOpen(ev)), default_conditions: DEFAULT_CONDITIONS });
 });
 
 /** Gate window (minutes, up to 14 days before / 2 days after) and Conditions of Entry from an event form. */

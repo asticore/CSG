@@ -4162,7 +4162,7 @@ const saveLabel = () => saveState === 'loading' ? 'Loading...' : saveState === '
 function paintStatus() {
   const b = $('#status'); if (!b) return;
   b.className = saveState === 'ok' ? 'ok' : saveState === 'err' ? 'err' : 'bad';
-  b.textContent = saveLabel();
+  b.textContent = saveLabel(); b.title = saveLabel();
 }
 const connectBanner = () => saveState === 'err' ? `<div class="note err"><b>Changes are not being saved.</b> ${esc(lastErr)} The portal keeps retrying - do not close this page. <button class="b sm p" data-act="retry">Retry now</button></div>` : '';
 function resetUI() { ui.oo = { q: '', view: 'upcoming', year: '' }; ui.sites = []; ui.q = ''; ui.mapFac = ''; ui.rv.f = { person: '', status: '', type: '', fac: '', q: '', nsOnly: false }; ui.rv.hide = false; ui.rv.ns = false; ui.users = null; ui.roles = undefined; ui.pf = ''; ui.audit = null; ui.meData = undefined; ui.trn = undefined; ui.ta = undefined; ui.trnSel = {}; ui.trnRes = {}; }
@@ -5701,9 +5701,6 @@ function reviewCSV() {
 }
 
 /* ============================ SETTINGS ============================ */
-function viewLabs() {
-  return '<h2>Private</h2><div class="card" style="padding:14px"><p>This page is only visible to people whose access role includes it (<b>Admin &rarr; Access roles</b>). Nothing is here yet.</p></div>';
-}
 function viewSettings() {
   const st = db.settings, rec = recurringTypes(), one = st.shiftTypes.filter(isOneOff).sort((a, b) => a.date.localeCompare(b.date));
   const typeRow = t => `<tr><td><input data-chg="sht" data-id="${t.id}" data-k="name" value="${esc(t.name)}"></td>
@@ -5980,7 +5977,7 @@ function syncCk() {
 
 /* ---- Admin -> Reports ---- */
 const RP_KINDS = { events: 'events', checkin: 'checkin', clock: 'clock' };
-const rpAllowed = k => k === 'events' ? hasPage('events') : k === 'checkin' ? hasPage('checkin') : k === 'clock' ? hasPage('roster') || hasPage('hours') : false;
+const rpAllowed = k => k === 'events' ? hasPage('events_edit') : k === 'checkin' ? hasPage('checkin') : k === 'clock' ? hasPage('roster') || hasPage('hours') : false;
 async function loadRp(k) {
   const R = ui.rp;
   try { R.data[k] = await api('GET', `/api/reports/${k}?from=${encodeURIComponent(R.from)}&to=${encodeURIComponent(R.to)}`); }
@@ -6056,10 +6053,11 @@ const NAV = [
   { id: 'roster', label: 'Roster', items: ['roster'] },
   { id: 'places', label: 'Places', items: ['fac', 'map'] },
   // Event work split by team: R&A reviews and screens people; Protectors run events, shifts and the gate.
-  { id: 'ra', label: 'R&A', icon: 'checkin', keep: true, items: ['checkin', 'events'] },
-  { id: 'prot', label: 'Protectors', icon: 'gate', keep: true, items: ['events', 'gate'] },
+  // Events stands on its own: anyone with the Events page sees every event read only; Events (edit) can create and change them.
+  { id: 'events', items: ['events'] },
+  { id: 'ra', label: 'R&A', icon: 'checkin', keep: true, items: ['checkin'] },
+  { id: 'prot', label: 'Protectors', icon: 'gate', keep: true, items: ['gate'] },
   { id: 'me', label: 'Me', items: ['profile', 'training'] },
-  { id: 'labs', items: ['labs'] },
   { id: 'admin', label: 'Admin', icon: 'admin', keep: true, items: ['people', 'roles', 'reports', 'hours', 'reviews', 'training_admin', 'settings'] },
 ];
 const tabIcon = k => `<svg viewBox="0 0 24 24">${TAB_ICONS[k] || ''}</svg>`;
@@ -6067,7 +6065,7 @@ function navHtml() {
   return NAV.map(g => {
     const its = g.items.filter(allowedTab);
     if (!its.length) return '';
-    if (its.length === 1) { const k = its[0]; return `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${tabIcon(g.keep ? g.icon || k : k)}${esc(g.keep ? g.label + ': ' + TAB_LABEL[k] : TAB_LABEL[k])}</button>`; }
+    if (its.length === 1) { const k = its[0]; return `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" ${g.keep ? `title="${esc(g.label + ': ' + TAB_LABEL[k])}"` : ''} ${ui.tab === k ? 'aria-current="page"' : ''}>${tabIcon(g.keep ? g.icon || k : k)}${g.keep ? `${esc(g.label)}<span class="navsub">: ${esc(TAB_LABEL[k])}</span>` : esc(TAB_LABEL[k])}</button>`; }
     return `<button class="gbtn ${its.includes(ui.tab) ? 'on' : ''}" data-act="grp" data-g="${g.id}" aria-haspopup="true" aria-expanded="false" aria-controls="navmenu">${tabIcon(g.icon || its[0])}${esc(g.label)}<svg class="caret" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>`;
   }).join('');
 }
@@ -6233,7 +6231,6 @@ const TAB_ICONS = {
   hours: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   reviews: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   users: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3M12 14v3"/>',
-  labs: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/>',
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7"/>',
   training: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/>',
   training_admin: '<path d="M4 4h12a3 3 0 013 3v13H7a3 3 0 01-3-3z"/><path d="M8 9h7M8 13h5"/>',
@@ -6246,14 +6243,14 @@ const TAB_ICONS = {
   gate: '<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
-const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['people', 'People'], ['roles', 'Access roles'], ['fac', 'Facilities'], ['map', 'Map'], ['reports', 'Reports'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['labs', 'Private'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['events', 'Events'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
+const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['people', 'People'], ['roles', 'Access roles'], ['fac', 'Facilities'], ['map', 'Map'], ['reports', 'Reports'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['events', 'Events'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
 const TAB_LABEL = Object.fromEntries(TABS);
 // Screens made of several permission pages: People = Volunteers ('staff') and/or Logins ('users');
 // Reports = any page whose data a report shows. The old Volunteers and Logins tabs open People.
-const COMBINED = { people: ['staff', 'users'], reports: ['hours', 'reviews', 'events', 'checkin'] };
+const COMBINED = { people: ['staff', 'users'], reports: ['hours', 'reviews', 'events_edit', 'checkin'] };
 const tabAlias = k => (k === 'staff' || k === 'users' ? 'people' : k);
 const hasPage = k => !!me && (me.pages || []).includes(k);
-const allowedTab = k => { k = tabAlias(k); return !!me && (COMBINED[k] ? COMBINED[k].some(hasPage) : hasPage(k) || (k === 'events' && hasPage('gate'))); };
+const allowedTab = k => { k = tabAlias(k); return !!me && (COMBINED[k] ? COMBINED[k].some(hasPage) : hasPage(k) || (k === 'events' && (hasPage('gate') || hasPage('events_edit')))); };
 function render() {
   syncActive();
   destroyMap();
@@ -6264,7 +6261,7 @@ function render() {
   if (me && !me.pages.length) { ckUnmount(); $('#nav').innerHTML = ''; paintDrawer(); $('#view').innerHTML = '<div class="note"><b>No pages yet.</b> You do not have access to any pages. Ask an administrator to give you access.</div>'; return; }
   $('#nav').innerHTML = navHtml();
   paintDrawer();
-  const v = { roster: viewRoster, oneoff: viewOneOff, people: viewPeople, roles: viewRoles, reports: viewReports, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '', events: () => '' }[ui.tab];
+  const v = { roster: viewRoster, oneoff: viewOneOff, people: viewPeople, roles: viewRoles, reports: viewReports, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '', events: () => '' }[ui.tab];
   $('#view').innerHTML = connectBanner() + v();
   syncCk();
   const mn = document.querySelector('main'); if (mn) mn.classList.toggle('wide', ui.tab === 'roster');

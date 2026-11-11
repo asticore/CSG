@@ -239,7 +239,6 @@ app.use('/api/admin/audit', needPage('users'));
 // Owner-level powers are separate permissions that access roles can hold (super admins and the owner have them all).
 for (const p of ['/api/admin/backup', '/api/admin/backups', '/api/admin/backups/*']) app.use(p, needPage('backups')); // backups hold everything
 for (const p of ['/api/admin/access', '/api/admin/access/*']) app.use(p, needPage('roles'));
-app.get('/api/labs/ping', needUser, needReady, needAdmin, needPage('labs'), (c) => c.json({ ok: true })); // example guarded route for a future feature
 app.route('/api/me', me);
 // Event check-in: public form (no login, temporary link), gate team ('gate' page, any login), admin console ('checkin' page).
 app.route('/api/public/form', publicForm);
@@ -305,7 +304,7 @@ const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile',
 // Volunteers and Logins became one People page (Admin menu); old links still land there.
 const MOVED: Record<string, string> = { '/volunteers': '/people', '/logins': '/people', '/users': '/people', '/staff': '/people', '/training-admin': '/training/manage' };
 // Scripts that belong to one page: served only to people allowed that page.
-const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/sheet-reader.js': 'checkin', '/checkin/gate.js': 'gate' };
+const PAGE_ASSETS: Record<string, string> = { '/checkin/admin.js': 'checkin', '/checkin/sheet-reader.js': 'checkin', '/checkin/gate.js': 'gate' };
 // Pages behind a page permission (any role that holds it).
 
 const serve = (c: any, file: string) => c.env.ASSETS.fetch(new Request(new URL(file, c.req.url)));

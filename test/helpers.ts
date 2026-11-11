@@ -76,7 +76,7 @@ export async function reset(env: Env) {
   const users: [string, string, string, number][] = [
     ['owner', OWNER_EMAIL, 'admin', 0],
     ['admin', 'admin@example.com', 'admin', 0],
-    ['manager', 'manager@example.com', 'user', 0], // volunteer given the events page
+    ['manager', 'manager@example.com', 'user', 0], // volunteer given the events page and events_edit
     ['vol', 'vol@example.com', 'user', 0],
     ['vol2', 'vol2@example.com', 'user', 0],
     ['banned', 'banned@example.com', 'user', 1],
@@ -85,6 +85,7 @@ export async function reset(env: Env) {
     env.DB.prepare('INSERT INTO "user" (id, name, email, role, banned, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, id, email, role, banned, now, now)));
   await grant(env, 'role:user', 'gate');
   await grant(env, 'user:manager', 'events');
+  await grant(env, 'user:manager', 'events_edit');
 }
 
 /** 'role:admin' / 'role:user' add the page to the built-in Administrator / Volunteer access role; 'user:<id>' gives one person an extra page. */

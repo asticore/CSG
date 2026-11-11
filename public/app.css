@@ -52,12 +52,29 @@ nav button.gbtn[aria-expanded=true] .caret{transform:rotate(180deg)}
 #themebtn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;cursor:pointer;flex:none}
 #themebtn:hover{background:rgba(255,255,255,.24)}
 #themebtn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-@media (max-width:1439px){
- .brand{flex:0 1 auto}
- header>#status{order:2;margin-left:auto}
- header>#themebtn,header>#whoami{order:2}
- nav{order:3;flex:1 1 100%;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
+/* Desktop and tablet: logo, menu and account controls stay on one line. Narrower screens tighten the menu
+   (no icons, smaller pills) and, if it still does not fit, the menu scrolls sideways; phones use the drawer. */
+@media (min-width:761px){
+ header{flex-wrap:nowrap}
+ .brand{flex:none}
+ nav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
  nav::-webkit-scrollbar{display:none}
+}
+@media (min-width:761px) and (max-width:1279px){
+ header{padding:8px 14px;gap:8px}
+ .brand{margin-right:0}
+ .logobadge img{height:30px}
+ nav{gap:2px}
+ nav button{padding:7px 8px;font-size:12.5px}
+ nav button>svg:first-child{display:none}
+ #status{max-width:130px;padding:7px 11px}
+ #whoami{max-width:110px;padding:7px 11px}
+}
+/* Tablets: "R&A: Check-in admin" shortens to "R&A" (full name in the tooltip); the save status shows just its dot. */
+@media (min-width:761px) and (max-width:1099px){
+ nav .navsub{display:none}
+ #status{font-size:0;gap:0;padding:7px 10px}
+ #whoami{max-width:90px}
 }
 .leaflet-top,.leaflet-bottom,.leaflet-control{z-index:450!important}
 

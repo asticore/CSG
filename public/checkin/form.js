@@ -443,16 +443,44 @@
       case 'more_info':
         curRef = d.ref; meH = { front: null, back: null, tf: '', tb: '' }; people = []; fileH = {};
         openLater(PAGES.slice(1), 'more'); break;
-      case 'received': curRef = null; famRef = null; show(lastScreen === 'family' ? 'result-family-done' : 'result-received'); break;
+      case 'received': curRef = null; famRef = null; show(lastScreen === 'family' ? 'result-family-done' : 'result-received'); if (lastScreen !== 'family') watchStatus(d.watch); break;
       case 'approved':
         famRef = d.ref; lastApproved = d.members || []; renderApproved(); $('goto-family-btn').classList.toggle('hidden', !famRef); show('result-approved'); break;
       case 'conditional':
         $('cond-guest-name').textContent = d.name || '--'; show('result-conditional'); break;
-      case 'pending': show('result-review'); break;
+      case 'pending': show('result-review'); watchStatus(d.watch); break;
       default: showError(currentErrId(), 'Unexpected response. Please try again.');
     }
   }
   var lastScreen = '';
+
+  /* ---------- waiting for review: check the status every 30 seconds ---------- */
+  var WATCH_EVERY = 30000, WATCH_FOR = 4 * 3600000;
+  var watch = { ref: null, timer: null, until: 0 };
+  function stopWatch() { clearTimeout(watch.timer); watch.timer = null; watch.ref = null; setWatchNote(''); }
+  function setWatchNote(text) { ['watch-note-review', 'watch-note-received'].forEach(function (id) { var el = $(id); if (el) { el.textContent = text; el.classList.toggle('hidden', !text); } }); }
+  function watchStatus(ref) {
+    stopWatch();
+    if (!ref) return;
+    watch.ref = ref; watch.until = Date.now() + WATCH_FOR;
+    setWatchNote('This page checks for an update every 30 seconds. Keep it open to see your result here.');
+    watch.timer = setTimeout(checkStatus, WATCH_EVERY);
+  }
+  async function checkStatus() {
+    var ref = watch.ref;
+    if (!ref) return;
+    if (Date.now() > watch.until) { stopWatch(); setWatchNote('Still under review. We will be in contact with you.'); return; }
+    try {
+      var res = await fetch(base + '/status?ref=' + encodeURIComponent(ref), { credentials: 'same-origin', cache: 'no-store' });
+      var d = await res.json().catch(function () { return {}; });
+      if (ref !== watch.ref) return; // the person started again meanwhile
+      if (d.result === 'approved' || d.result === 'conditional') { stopWatch(); showResult(d); return; }
+      if (d.result === 'stopped') { stopWatch(); return; }
+      setWatchNote('Still under review (last checked ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '). This page checks again every 30 seconds.');
+    } catch (e) { /* offline for a moment: try again next time */ }
+    if (ref === watch.ref) watch.timer = setTimeout(checkStatus, WATCH_EVERY);
+  }
+
   function currentErrId() {
     for (var i = 0; i < ERR_IDS.length; i++) { var p = $(ERR_IDS[i]).closest('[id^="step-"]'); if (p && !p.classList.contains('hidden')) return ERR_IDS[i]; }
     return 'step1-error';
@@ -485,6 +513,7 @@
 
   /* ---------- reset ---------- */
   function resetForm() {
+    stopWatch();
     people = []; curRef = null; famRef = null; lastScreen = ''; vals = {}; fileH = {}; later = []; pageIdx = 0;
     meH = { front: null, back: null, tf: '', tb: '' };
     $('checkin-form').reset();

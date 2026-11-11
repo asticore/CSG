@@ -47,8 +47,16 @@
       '<div class="ck-search">' + ico('search') + '<input type="text" id="admin-search-input" aria-label="Search guests" placeholder="Search name, email, phone, code..." autocomplete="off"></div>' +
       '<span class="sp"></span><span id="admin-count" class="mut small"></span>' +
     '</div>' +
+    '<div id="admin-bulk" class="ck-bulk" hidden>' +
+      '<b id="admin-bulk-count"></b>' +
+      '<label class="small">Set status to <select id="admin-bulk-status" aria-label="New status for selected people">' +
+        '<option value="approved">Approved / Safe</option><option value="conditional">Conditional</option><option value="rejected">Flagged / Denied</option><option value="pending_review">Pending review</option>' +
+      '</select></label>' +
+      '<button type="button" class="b p sm" data-act="bulk-apply">Apply</button>' +
+      '<button type="button" class="b sm" data-act="bulk-clear">Clear selection</button>' +
+    '</div>' +
     '<div id="admin-panel-attendees" class="card"><table>' +
-      '<thead><tr><th>Code</th><th>Guest</th><th>Relationship / group</th><th>Contact</th><th>ID photos</th><th>Screening</th><th>Status</th><th></th></tr></thead>' +
+      '<thead><tr><th class="ck-cb"><input type="checkbox" id="admin-sel-all" aria-label="Select all people shown"></th><th>Code</th><th>Guest</th><th>Relationship / group</th><th>Contact</th><th>ID photos</th><th>Screening</th><th>Status</th><th></th></tr></thead>' +
       '<tbody id="admin-table-body"></tbody></table></div>' +
     '<div id="admin-panel-movements" hidden>' +
       '<div class="ck-filters">' +
@@ -70,6 +78,11 @@
           '<label>Page title (guests see this)<input type="text" id="link-title" maxlength="120" placeholder="e.g. Chanukah in the City: pre-event check"></label>' +
           '<label>Purpose<select id="link-kind"><option value="precheck">Pre-check (before the event)</option><option value="gate">On the day (at the gate)</option></select></label>' +
           '<label>Event<select id="link-event"><option value="">No event (standard Conditions of Entry)</option></select></label>' +
+          '<label class="full">Status when someone submits<select id="link-submit-status" aria-describedby="link-submit-help">' +
+            '<option value="pending_review">Pending review (the team approves each person)</option>' +
+            '<option value="approved">Approved automatically</option>' +
+            '<option value="conditional">Conditional automatically (extra questions at the gate)</option></select></label>' +
+          '<div class="full small mut" id="link-submit-help" style="margin-top:-4px">Applies to new people. Someone already on file only moves up from Pending review; nobody is moved down, and Flagged / Denied people stay that way. Family members always start as Pending review. Auto-approved people still show as Not screened until the team checks them.</div>' +
           '<label>Link start date<input type="datetime-local" id="link-opens" aria-describedby="link-time-help"></label>' +
           '<label>Link finish date<input type="datetime-local" id="link-closes" aria-describedby="link-time-help"></label>' +
           '<div class="full small mut" id="link-time-help">The link works from the start date until the finish date. Leave the start date empty to start now. Leave the finish date empty to finish a pre-check form when the event starts, or an on-the-day form when the gate closes (3 days if there is no event).</div>' +
@@ -168,7 +181,7 @@
   function isModalOpen() { return !$('modal-guest-details').hidden; }
   function editing() {
     var a = document.activeElement;
-    if (!a || !a.matches || !a.matches('select, input, textarea')) return false;
+    if (!a || !a.matches || !a.matches('select, input:not([type=checkbox]), textarea')) return false;
     return !!(a.closest('#admin-table-body') || a.closest('#admin-panel-links') || a.closest('#admin-movements-table-body'));
   }
   function keepScroll(fn) {
@@ -200,7 +213,8 @@
           : r.has_front ? '<span class="tag w">' + ico('alert') + ' Front only</span>'
           : r.has_back ? '<span class="tag w">' + ico('alert') + ' Back only</span>'
           : '<span class="tag r">' + ico('alert') + ' Missing</span>';
-        return '<tr>' +
+        return '<tr' + (state.sel[r.id] ? ' class="sel"' : '') + '>' +
+          '<td class="ck-cb"><input type="checkbox" data-chg="sel" data-id="' + esc(r.id) + '"' + (state.sel[r.id] ? ' checked' : '') + ' aria-label="Select ' + esc(r.first_name + ' ' + r.last_name) + '"></td>' +
           '<td><span class="ck-tok">#' + esc(r.token || 'N/A') + '</span></td>' +
           '<td><b>' + esc(r.first_name) + ' ' + esc(r.last_name) + '</b>' + (!r.is_primary ? ' <span class="tag">Family</span>' : '') + (r.notes_count ? ' <span class="tag" title="Notes">' + esc(r.notes_count) + ' note' + (+r.notes_count === 1 ? '' : 's') + '</span>' : '') + conn + '</td>' +
           '<td class="small mut">' + esc(r.family_rel || (r.is_primary ? 'Primary contact' : 'Relative')) + '</td>' +
@@ -211,8 +225,48 @@
           '<td><select class="ck-st" data-chg="status" data-st="' + esc(r.status) + '" data-id="' + esc(r.id) + '" aria-label="Status">' +
           STATUS_OPTS.map(function (o) { return '<option value="' + o[0] + '"' + (r.status === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></td>' +
           '<td style="text-align:right"><button type="button" class="b sm" data-act="inspect" data-id="' + esc(r.id) + '">Inspect</button></td></tr>';
-      }).join('') || '<tr><td colspan="8" class="ck-empty">No guests match.</td></tr>';
+      }).join('') || '<tr><td colspan="9" class="ck-empty">No guests match.</td></tr>';
     });
+    renderBulk(rows);
+  }
+
+  /* ---------- bulk status ---------- */
+  function selectedIds() {
+    // Drop ticks for people who no longer exist (deleted elsewhere).
+    var live = {}; state.rows.forEach(function (r) { live[r.id] = 1; });
+    return Object.keys(state.sel).filter(function (id) { return live[id]; });
+  }
+  function renderBulk(rows) {
+    var ids = selectedIds(), all = $('admin-sel-all');
+    setHidden($('admin-bulk'), !ids.length);
+    $('admin-bulk-count').textContent = ids.length + ' selected';
+    var shown = (rows || filteredRows()).filter(function (r) { return state.sel[r.id]; }).length;
+    var total = (rows || filteredRows()).length;
+    all.checked = total > 0 && shown === total;
+    all.indeterminate = shown > 0 && shown < total;
+  }
+  function toggleSel(cb) {
+    var id = cb.getAttribute('data-id');
+    if (cb.checked) state.sel[id] = 1; else delete state.sel[id];
+    var tr = cb.closest('tr'); if (tr) tr.classList.toggle('sel', cb.checked);
+    renderBulk();
+  }
+  function toggleAll(cb) {
+    filteredRows().forEach(function (r) { if (cb.checked) state.sel[r.id] = 1; else delete state.sel[r.id]; });
+    renderAttendees();
+  }
+  async function bulkApply(btn) {
+    var ids = selectedIds(), sel = $('admin-bulk-status'), label = sel.options[sel.selectedIndex].text;
+    if (!ids.length) return;
+    if (!confirm('Set ' + ids.length + ' ' + (ids.length === 1 ? 'person' : 'people') + ' to "' + label + '"?')) return;
+    btn.disabled = true;
+    try {
+      var j = await api('POST', '/api/checkin/guests/bulk-status', { ids: ids, status: sel.value });
+      state.sel = {};
+      alert(j.changed + ' ' + (j.changed === 1 ? 'person' : 'people') + ' changed to "' + label + '"' + (j.changed < ids.length ? ' (' + (ids.length - j.changed) + ' already had it)' : '') + '.');
+    } catch (e) { if (e.message !== 'Signed out') alert('Could not update: ' + e.message); }
+    btn.disabled = false;
+    await loadAll(true);
   }
 
   async function changeStatus(sel) {
@@ -276,7 +330,8 @@
         var st = linkState(l), url = location.origin + '/f/' + l.slug, qr = '/api/checkin/links/' + encodeURIComponent(l.slug) + '/qr.svg';
         var tag = st === 'live' ? TAG_OK : st === 'disabled' || st === 'opens later' ? TAG_WARN : TAG_BAD;
         return '<div class="card pad ck-link"><div class="ck-linkrow"><div class="ck-linkmain"><div class="top">' +
-          '<div><b>' + esc(l.label || 'Guest form') + '</b> <span class="tag ' + tag + '">' + esc(st) + '</span><span class="tag">' + (l.kind === 'precheck' ? 'Pre-check' : 'On the day') + '</span>' + (l.event_name ? '<span class="tag">' + esc(l.event_name) + '</span>' : '') + '</div></div>' +
+          '<div><b>' + esc(l.label || 'Guest form') + '</b> <span class="tag ' + tag + '">' + esc(st) + '</span><span class="tag">' + (l.kind === 'precheck' ? 'Pre-check' : 'On the day') + '</span>' + (l.event_name ? '<span class="tag">' + esc(l.event_name) + '</span>' : '') +
+            (l.submit_status === 'approved' ? '<span class="tag ' + TAG_OK + '">Auto-approves</span>' : l.submit_status === 'conditional' ? '<span class="tag ' + TAG_WARN + '">Auto-conditional</span>' : '') + '</div></div>' +
           (l.title ? '<div class="small" style="margin-top:4px">Page title: <b>' + esc(l.title) + '</b></div>' : '') +
           '<div class="small mut" style="margin-top:4px">' + (l.opens_at ? 'Link start date ' + esc(localDT(l.opens_at)) + ' &middot; ' : '') + 'Link finish date ' + esc(localDT(l.expires_at)) + '</div>' +
           '<div class="small" style="margin-top:4px">Asks for: ' + esc(layoutSummary(l.layout)) + '</div>' +
@@ -382,7 +437,7 @@
     $('link-save').innerHTML = ico('plus') + 'Create link';
     $('link-save').setAttribute('data-act', 'link-create');
     setHidden($('link-cancel'), true);
-    $('link-label').value = ''; $('link-title').value = ''; $('link-kind').value = 'precheck'; $('link-event').value = '';
+    $('link-label').value = ''; $('link-title').value = ''; $('link-kind').value = 'precheck'; $('link-event').value = ''; $('link-submit-status').value = 'pending_review';
     $('link-opens').value = ''; $('link-closes').value = '';
     state.layout = copyLayout(state.presets.basic || { pages: [{ title: '', items: [{ id: 'fname', required: true }, { id: 'lname', required: true }, { id: 'email', required: true }, { id: 'phone', required: true }] }] });
     renderBuilder();
@@ -400,6 +455,7 @@
     $('link-title').value = l.title || '';
     $('link-kind').value = l.kind === 'precheck' ? 'precheck' : 'gate';
     $('link-event').value = l.event_id || '';
+    $('link-submit-status').value = l.submit_status || 'pending_review';
     $('link-opens').value = toLocalInput(utc(l.opens_at));
     $('link-closes').value = toLocalInput(utc(l.expires_at));
     state.layout = copyLayout(l.layout);
@@ -418,7 +474,7 @@
     if (opens && closes && Date.parse(opens) >= Date.parse(closes)) return 'The link finish date must be after the link start date.';
     var layout = copyLayout(state.layout);
     layout.pages = layout.pages.filter(function (p, n) { return n === 0 || p.items.length; });
-    return { label: $('link-label').value.trim(), title: $('link-title').value.trim(), kind: kind, event_id: evId, layout: layout, opens_at: opens || '', expires_at: closes || '', hours: 72 };
+    return { label: $('link-label').value.trim(), title: $('link-title').value.trim(), kind: kind, event_id: evId, layout: layout, submit_status: $('link-submit-status').value, opens_at: opens || '', expires_at: closes || '', hours: 72 };
   }
   function copyText(text, btn) {
     var done = function () { if (!btn) return; var old = btn.textContent; btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = old; }, 1500); };
@@ -764,6 +820,8 @@
       case 'refresh': loadAll(true).catch(function () {}); break;
       case 'subtab': switchTab(d.tab); break;
       case 'inspect': openDetails(d.id); break;
+      case 'bulk-apply': bulkApply(b); break;
+      case 'bulk-clear': state.sel = {}; renderAttendees(); break;
       case 'close-modal': closeDetails(); break;
       case 'toggle-voucher': setHidden($('modal-det-vouch-expansion'), !$('modal-det-vouch-expansion').hidden); break;
       case 'delete-guest': deleteGuest(); break;
@@ -799,7 +857,9 @@
   }
   function onChange(e) {
     var t = e.target;
-    if (t.getAttribute && t.getAttribute('data-chg') === 'status') changeStatus(t);
+    if (t.getAttribute && t.getAttribute('data-chg') === 'sel') toggleSel(t);
+    else if (t.id === 'admin-sel-all') toggleAll(t);
+    else if (t.getAttribute && t.getAttribute('data-chg') === 'status') changeStatus(t);
     else if (t.getAttribute && t.getAttribute('data-chg') === 'screen') changeScreening(t);
     else if (t.id === 'admin-filter-status' || t.id === 'admin-filter-screen' || t.id === 'admin-filter-form') renderAttendees();
     else if (t.getAttribute && t.getAttribute('data-lay')) { state.layoutTouched = true; layChange(t); }
@@ -818,7 +878,7 @@
   function mount(el) {
     if (root) unmount();
     root = el;
-    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null };
+    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null, sel: {} };
     sig = { rows: '', movements: '', links: '' };
     detailId = null; detailSeq = 0; polling = false;
     root.innerHTML = TEMPLATE;
@@ -837,7 +897,7 @@
     loadFields();
     loadEvents();
     loadAll(true).catch(function (e) {
-      if (e.message !== 'Signed out' && $('admin-table-body')) $('admin-table-body').innerHTML = '<tr><td colspan="8" class="ck-empty bad-t">' + esc(e.message) + '</td></tr>';
+      if (e.message !== 'Signed out' && $('admin-table-body')) $('admin-table-body').innerHTML = '<tr><td colspan="9" class="ck-empty bad-t">' + esc(e.message) + '</td></tr>';
     });
   }
   function unmount() {

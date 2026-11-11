@@ -4,3 +4,4 @@ node_modules/
 .env
 *.log
 public/app.js.orig
+.wrangler-test/

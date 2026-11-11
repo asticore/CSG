@@ -6009,7 +6009,7 @@ function viewTrainingAdmin() {
   <div class="bar"><b>Progress</b><select data-chg="taf" aria-label="Show"><option value="all" ${flt === 'all' ? 'selected' : ''}>Everyone</option><option value="user" ${flt === 'user' ? 'selected' : ''}>Volunteers</option><option value="admin" ${flt === 'admin' ? 'selected' : ''}>Administrators</option></select></div>
   <div class="card"><table><thead><tr><th>Person</th><th>Login type</th>${T.modules.map(m => `<th>${esc(m.title)}${m.active ? '' : ' (hidden)'}</th>`).join('')}<th>Done</th></tr></thead><tbody>${rows || `<tr><td colspan="${T.modules.length + 3}" class="mut">No people to show.</td></tr>`}</tbody></table></div>
   <p class="small mut">Click a date to reset someone's completion (for example after you change a module). Done counts the active modules meant for that person; n/a = the module is for other groups.</p>
-  <div class="bar" style="margin-top:18px"><h3 style="margin:0">Modules</h3><span class="sp"></span><button class="b" data-act="tastarter" title="Adds the gate team, screening and R&amp;A modules. Modules you already have are not changed.">Add role starter modules</button> <button class="b p" data-act="taedit">+ Add module</button></div>
+  <div class="bar" style="margin-top:18px"><h3 style="margin:0">Modules</h3><span class="sp"></span><button class="b p" data-act="taedit">+ Add module</button></div>
   <div class="card"><table><thead><tr><th>Order</th><th>Title</th><th>For</th><th>Quiz</th><th>Status</th><th></th></tr></thead><tbody>${mods || '<tr><td colspan="6" class="mut">No modules yet.</td></tr>'}</tbody></table></div>`;
 }
 function audPicker(cur, G) {
@@ -6446,7 +6446,6 @@ document.addEventListener('click', e => {
     case 'grp': if (menuBtn === b) closeMenu(); else openMenu(b, e.detail === 0); break;
     case 'trnsubmit': trnSubmit(d.id); break;
     case 'taedit': taEdit(d.id); break;
-    case 'tastarter': if (confirm('Add the role starter modules (gate team, screening entrants, R&A team)? Modules you already have are not changed, and you can edit or hide the new ones afterwards.')) api('POST', '/api/training-admin/starter').then(r => { toast(r.added ? `${r.added} module${r.added === 1 ? '' : 's'} added` : 'The starter modules are already installed'); loadTA(); }).catch(err => alert(err.message)); break;
     case 'tadel': { const m = ui.ta.modules.find(x => x.id === d.id); if (m && confirm(`Delete the module "${m.title}" and everyone's completion of it?`)) api('DELETE', `/api/training-admin/${encodeURIComponent(d.id)}`).then(() => { toast('Module deleted'); loadTA(); }).catch(err => alert(err.message)); break; }
     case 'tareset': { const m = ui.ta.modules.find(x => x.id === d.m), p = ui.ta.people.find(x => x.id === d.u); if (m && p && confirm(`Reset completion of "${m.title}" for ${p.name}? They will need to complete it again.`)) api('DELETE', `/api/training-admin/${encodeURIComponent(d.m)}/completions/${encodeURIComponent(d.u)}`).then(() => { toast('Completion reset'); loadTA(); }).catch(err => alert(err.message)); break; }
     case 'uimp': { const u = (ui.users || []).find(x => x.id === d.id); if (u && confirm(`Use the portal as ${u.name} for up to 1 hour?`)) flushSave().then(() => api('POST', '/api/impersonate', { userId: u.id })).then(() => { location.href = '/'; }).catch(err => alert(err.message)); break; }

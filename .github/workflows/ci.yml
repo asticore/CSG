@@ -1,6 +1,6 @@
 name: CI
 
-# Runs on pull requests: type-check and prove the migrations apply cleanly to a fresh database.
+# Runs on pull requests: type-check, prove the migrations apply cleanly to a fresh database, and run the tests.
 on:
   pull_request:
 
@@ -21,6 +21,8 @@ jobs:
       - run: npm run typecheck
       - name: Migrations apply to a fresh local database
         run: npx wrangler d1 migrations apply csg --local
+      - name: Tests (gate window, event roles, page permissions, clock in/out)
+        run: npm test
       - name: Migration files are append-only
         run: |
           git fetch origin "${{ github.base_ref }}" --depth=1

@@ -27,7 +27,7 @@ Volunteers/employees are the `staff` records. Each has a profile (contact, emerg
 * Sign-in throttling: 5/min per IP (Better Auth, stored in D1), then a 15-minute lockout after 8 failures for an email from one IP, 40 for an email from anywhere, or 40 from one IP. (A stranger cannot lock you out of your own account with a few guesses.)
 * Only `sign-in/email` and `sign-out` of Better Auth's API are reachable; everything else (sign-up, change-email, admin plugin routes, session listing) returns 404. The session token is never returned in a response body, only in the HttpOnly cookie.
 * Request-size caps (4 MB for data saves, 20 KB elsewhere), per-user limit on volunteer profile edits, generic error responses, and spreadsheet-formula neutralising in CSV exports (a volunteer cannot plant `=cmd` in their phone number).
-* `.github/CODEOWNERS` + branch protection means collaborators cannot change auth, deploy workflow or secrets handling without the owner's approval.
+* `.github/CODEOWNERS` lists the owner for auth, deploy workflow and secrets handling. It only blocks changes once branch protection with "Require review from Code Owners" is turned on for `main`, which is currently off (private repo, single collaborator).
 * Same-origin checks on every write, strict CSP (no inline scripts, no third-party scripts - Leaflet is vendored), HSTS, `X-Frame-Options: DENY`, `nosniff`.
 * **Not indexed**: `robots.txt` disallows everything, `X-Robots-Tag: noindex...` on every response, `<meta name="robots">` on pages, and the site is unreachable without a login anyway.
 * Every sign-in, failed sign-in, data save and admin action is written to `audit_log` (Logins -> Activity log).
@@ -64,4 +64,4 @@ Write plain SQL in that file (`CREATE TABLE ...`), commit, open a PR, merge to `
 * Most new *fields* on volunteers, facilities or shifts need no migration at all - each record keeps its full JSON in `data`.
 
 ### Sharing the repo
-Repo -> Settings -> Collaborators -> add them with **Write** access. Protect `main` (Settings -> Branches) so changes go through a PR and the CI check. Collaborators never need Cloudflare access: only the GitHub secrets deploy.
+Repo -> Settings -> Collaborators -> add them with **Write** access. Before you do, protect `main` (Settings -> Branches -> require a pull request, the `check` status check and review from Code Owners): it is off while you are the only collaborator. Collaborators never need Cloudflare access: only the GitHub secrets deploy.

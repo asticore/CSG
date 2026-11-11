@@ -26,6 +26,8 @@ Open items to come back to. Tick them off (`[x]`) in the PR that finishes them.
 
 - [ ] Events: create your first event (Event -> Events -> + New event) and assign duty officer, shift supervisor, SOC and R&A heads, and team.
 
+- [ ] Email from the portal (invites, password resets, confirmations, reminders): plan and owner steps in [docs/tasks/send-emails.md](docs/tasks/send-emails.md). Waiting on Workers Paid, domain onboarding and a from-address.
+
 ## Done
 - [x] Decided (Matt, 2026-11-11): keep screening separate from status. Status decides entry at the gate; screening shows who the team has actually checked, which matters now forms can auto-approve (PR #25).
 - [x] Bulk status change on Attendees, per-form status on submit, waiting page rechecks every 30 seconds (PR #25).

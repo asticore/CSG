@@ -31,12 +31,17 @@ export const TEAM_PAGES: Set<string> = new Set(PAGES.filter((p) => 'team' in p &
 
 export const PAGE_KEYS: Set<string> = new Set(PAGES.map((p) => p.key));
 
-/** The owner is the account whose email is ADMIN_EMAIL. Always has every page; only they can change permissions. */
+/** The owner is the account whose email is ADMIN_EMAIL. Only the owner can change the owner's own login. */
 export const isOwner = (env: Env, u: AuthUser) => u.role === 'admin' && u.email.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
 export const isOwnerEmail = (env: Env, email: string) => email.toLowerCase() === env.ADMIN_EMAIL.toLowerCase();
+/**
+ * Owner-level powers: the owner plus any administrator marked as a super admin. They always have every page and can
+ * change page permissions, the Field Library, backups and grant super admin to others.
+ */
+export const isSuper = (env: Env, u: AuthUser) => u.role === 'admin' && (isOwner(env, u) || !!u.superAdmin);
 
 export async function pagesFor(env: Env, u: AuthUser): Promise<Set<string>> {
-  if (isOwner(env, u)) return new Set(PAGE_KEYS);
+  if (isSuper(env, u)) return new Set(PAGE_KEYS);
   const r = await env.DB.prepare(`SELECT DISTINCT page FROM page_access WHERE subject = ? OR subject = ?`).bind(`role:${u.role}`, `user:${u.id}`).all<{ page: string }>();
   // Non-admin logins can only ever hold team pages, whatever the table says.
   return new Set(r.results.map((x) => x.page).filter((k) => PAGE_KEYS.has(k) && (u.role === 'admin' || TEAM_PAGES.has(k))));

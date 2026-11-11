@@ -12,9 +12,11 @@ Runs on Cloudflare Workers at **https://csg.australianjews.com**.
 | Deploy | GitHub Actions on push to `main` (`.github/workflows/deploy.yml`) |
 
 ## Who can do what
-* **Administrators** - the full portal (roster, volunteers, facilities, hours, reviews, settings, **Logins**).
-* **Volunteers** - sign in and see only their own shifts and profile; they can edit their own contact and emergency details.
-* There is **no public sign-up**. Admins create logins in **Logins** (or from a volunteer's Edit screen) and hand over a one-time temporary password. The person must set their own password at first sign-in.
+* **Owner** (the `ADMIN_EMAIL` login) - everything. Only the owner can change the owner login.
+* **Super admins** - the owner's powers: every page, page permissions, Field Library, backups, "Sign in as", and issuing other super admins. Only the owner or a super admin can grant or remove super admin, or change a super admin's login.
+* **Administrators** - the pages administrators get in Settings -> Page permissions, plus any extra pages ticked for them under Logins -> **Access**.
+* **Volunteers** - their own shifts and profile (they can edit their own contact and emergency details), plus any team pages they are given.
+* There is **no public sign-up**. Admins issue logins in **Logins** (or from a volunteer's Edit screen, which links the login to that profile) and hand over a one-time temporary password. The person must set their own password at first sign-in. A login can be linked to or unlinked from a volunteer profile later under **Access**. The owner or a super admin picks the role and the individual pages when issuing a login or later under **Access**.
 
 Volunteers/employees are the `staff` records. Each has a profile (contact, emergency contact, tags, custom fields you define in Settings, licences, availability) and can be linked to a login.
 

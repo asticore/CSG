@@ -5,7 +5,7 @@ import { admin } from './admin';
 import { data } from './data';
 import { meRoutes, passwordRoute } from './me';
 import { runBackup } from './backup';
-import { isOwner, pagesFor } from './pages';
+import { isOwner, isOwnerEmail, isSuper, pagesFor } from './pages';
 import { training, trainingAdmin } from './training';
 import { branding, serveLogo } from './branding';
 import { clock, events, gateEvent } from './events';
@@ -172,7 +172,7 @@ app.get('/api/session', async (c) => {
   if (!si) return c.json({ error: 'Not signed in' }, 401);
   const u = si.user;
   const pages = u.mustChangePassword && !si.impersonatedBy ? [] : [...(await pagesFor(c.env, u))];
-  return c.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: !!u.mustChangePassword && !si.impersonatedBy }, pages, owner: isOwner(c.env, u), impersonating: !!si.impersonatedBy });
+  return c.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: !!u.mustChangePassword && !si.impersonatedBy }, pages, owner: isSuper(c.env, u), primaryOwner: isOwner(c.env, u), superAdmin: !!u.superAdmin && u.role === 'admin', impersonating: !!si.impersonatedBy });
 });
 
 const needUser = async (c: any, next: any) => {
@@ -192,14 +192,14 @@ const needAdmin = async (c: any, next: any) => {
   const u = c.get('user');
   if (u.role !== 'admin') return c.json({ error: 'Forbidden' }, 403);
   c.set('pages', await pagesFor(c.env, u)); // read fresh on every request: a permission change applies immediately
-  c.set('owner', isOwner(c.env, u));
+  c.set('owner', isSuper(c.env, u)); // owner-level powers (the owner or a super admin)
   await next();
 };
 // Like needAdmin's page lookup, but for any role (team pages can be given to non-admin logins).
 const withPages = async (c: any, next: any) => {
   const u = c.get('user');
   c.set('pages', await pagesFor(c.env, u));
-  c.set('owner', isOwner(c.env, u));
+  c.set('owner', isSuper(c.env, u)); // owner-level powers (the owner or a super admin)
   await next();
 };
 const needPage = (key: string) => async (c: any, next: any) => {
@@ -207,7 +207,7 @@ const needPage = (key: string) => async (c: any, next: any) => {
   await next();
 };
 const needOwner = async (c: any, next: any) => {
-  if (!c.get('owner')) return c.json({ error: 'Only the portal owner can do this.' }, 403);
+  if (!c.get('owner')) return c.json({ error: 'Only the owner or a super admin can do this.' }, 403);
   await next();
 };
 
@@ -227,7 +227,7 @@ app.use('/api/admin/*', needUser, needReady, needAdmin);
 app.use('/api/admin/users', needPage('users'));
 app.use('/api/admin/users/*', needPage('users'));
 app.use('/api/admin/audit', needPage('users'));
-for (const p of ['/api/admin/backup', '/api/admin/backups', '/api/admin/backups/*', '/api/admin/pages']) app.use(p, needOwner); // backups hold everything
+for (const p of ['/api/admin/backup', '/api/admin/backups', '/api/admin/backups/*', '/api/admin/pages', '/api/admin/access', '/api/admin/access/*']) app.use(p, needOwner); // backups hold everything
 app.get('/api/labs/ping', needUser, needReady, needAdmin, needPage('labs'), (c) => c.json({ ok: true })); // example guarded route for a future feature
 app.route('/api/me', me);
 // Event check-in: public form (no login, temporary link), gate team ('gate' page, any login), admin console ('checkin' page).
@@ -257,12 +257,14 @@ app.use('/api/training-admin/*', needUser, needReady, needAdmin, needPage('train
 app.use('/api/training-admin', needUser, needReady, needAdmin, needPage('training_admin'));
 app.route('/api/training-admin', trainingAdmin);
 
-// "Sign in as": the owner can use the portal as another login for up to an hour (Better Auth impersonation).
+// "Sign in as": the owner (or a super admin) can use the portal as another login for up to an hour (Better Auth impersonation).
 app.post('/api/impersonate', needUser, needReady, needAdmin, needOwner, async (c) => {
   if (c.get('impersonatedBy')) return c.json({ error: 'Return to your own account first.' }, 400);
   const b: any = await c.req.json().catch(() => ({}));
-  const t = await c.env.DB.prepare('SELECT id, email, banned FROM "user" WHERE id = ?').bind(str(b.userId, 64)).first<{ id: string; email: string; banned: number }>();
+  const t = await c.env.DB.prepare('SELECT id, email, banned, role, "superAdmin" FROM "user" WHERE id = ?').bind(str(b.userId, 64)).first<{ id: string; email: string; banned: number; role: string; superAdmin: number }>();
   if (!t || t.id === c.get('user').id || t.banned) return c.json({ error: 'Cannot sign in as that login.' }, 400);
+  // A super admin cannot borrow the owner's or another super admin's login; only the owner can.
+  if ((isOwnerEmail(c.env, t.email) || (t.role === 'admin' && t.superAdmin)) && !isOwner(c.env, c.get('user'))) return c.json({ error: 'Cannot sign in as that login.' }, 403);
   const r: any = await getAuth(c.env).api.impersonateUser({ headers: c.req.raw.headers, body: { userId: t.id }, returnHeaders: true });
   await audit(c.env, actor(c), 'impersonate.start', t.email, clientIp(c), c.get('user').id);
   const res = c.json({ ok: true });

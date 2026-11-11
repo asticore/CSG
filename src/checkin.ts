@@ -619,7 +619,8 @@ checkinAdmin.get('/guests', async (c) => {
             g.license_r2_key IS NOT NULL AS has_front, g.license_back_r2_key IS NOT NULL AS has_back, (g.license_r2_key IS NOT NULL AND g.license_back_r2_key IS NOT NULL) AS has_licence, g.source, g.created_at, (SELECT COUNT(*) FROM guest_notes n WHERE n.guest_id = g.id) AS notes_count,
             p.first_name AS parent_first, p.last_name AS parent_last, p.token AS parent_token,
             g.screening, g.screening_by, g.screening_at, (SELECT group_concat(f.link_slug) FROM guest_forms f WHERE f.guest_id = g.id) AS forms,
-            (SELECT group_concat(ff.label || ': ' || a.value, ' | ') FROM guest_answers a JOIN form_fields ff ON ff.id = a.field_id WHERE a.guest_id = g.id AND a.value != '') AS answers
+            (SELECT group_concat(ff.label || ': ' || a.value, ' | ') FROM guest_answers a JOIN form_fields ff ON ff.id = a.field_id WHERE a.guest_id = g.id AND a.value != '') AS answers,
+            (SELECT group_concat(t.tag_id) FROM guest_tags t WHERE t.guest_id = g.id) AS tags
        FROM guests g LEFT JOIN guests p ON p.id = g.parent_id ORDER BY g.created_at LIMIT 10000`,
   ).all();
   return c.json({ rows: r.results, stats: await gateStats(c.env) });
@@ -640,7 +641,8 @@ checkinAdmin.get('/guests/:id', async (c) => {
   const forms = (await env.DB.prepare(`SELECT f.link_slug, f.first_at, f.last_at, l.label, l.kind, e.name AS event_name FROM guest_forms f LEFT JOIN checkin_links l ON l.slug = f.link_slug LEFT JOIN events e ON e.id = l.event_id WHERE f.guest_id = ? ORDER BY f.last_at DESC`).bind(id).all()).results
     .map((r: any) => ({ label: r.label || 'Deleted link', kind: r.kind, event_name: r.event_name, first_at: r.first_at, last_at: r.last_at }));
   const answers = (await env.DB.prepare(`SELECT a.field_id, a.value, a.file_r2_key IS NOT NULL AS has_file, a.file_type, a.updated_at, ff.label, ff.type FROM guest_answers a LEFT JOIN form_fields ff ON ff.id = a.field_id WHERE a.guest_id = ? ORDER BY ff.sort, ff.created_at`).bind(id).all()).results;
-  return c.json({ guest: { ...rest, has_front: !!license_r2_key, has_back: !!license_back_r2_key, has_licence: !!(license_r2_key && license_back_r2_key) }, family, voucher, voucher_name: vn, notes, forms, answers });
+  const tags = (await env.DB.prepare('SELECT tag_id FROM guest_tags WHERE guest_id = ?').bind(id).all<{ tag_id: string }>()).results.map((r) => r.tag_id);
+  return c.json({ guest: { ...rest, has_front: !!license_r2_key, has_back: !!license_back_r2_key, has_licence: !!(license_r2_key && license_back_r2_key) }, family, voucher, voucher_name: vn, notes, forms, answers, tags });
 });
 
 // A file a guest uploaded for a custom field; every view is written to the audit log.
@@ -711,6 +713,7 @@ checkinAdmin.delete('/guests/:id', async (c) => {
   const files = (await c.env.DB.prepare('SELECT file_r2_key FROM guest_answers WHERE guest_id = ? AND file_r2_key IS NOT NULL').bind(id).all<{ file_r2_key: string }>()).results.map((r) => r.file_r2_key);
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM guest_answers WHERE guest_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM guest_tags WHERE guest_id = ?').bind(id),
     c.env.DB.prepare('UPDATE guests SET parent_id = NULL WHERE parent_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM guests WHERE id = ?').bind(id),
   ]);
@@ -814,6 +817,85 @@ checkinAdmin.patch('/fields/:id', async (c) => {
   await c.env.DB.prepare('UPDATE form_fields SET label = ?, help = ?, options = ? WHERE id = ?').bind(v.label, v.help, v.type === 'select' ? JSON.stringify(v.options) : '', cur.id).run();
   await audit(c.env, actor(c), 'checkin.field-edit', `${cur.label} -> ${v.label}`, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
+});
+
+/* ---------- tags: everyone with the check-in page can read the library and tag attendees; only the 'tags' permission (super admins) changes the library ---------- */
+
+export const TAG_COLORS = ['blue', 'green', 'amber', 'purple', 'grey'];
+const tagName = (v: unknown) => str(v, 40).replace(/[<>,]/g, '').trim();
+
+checkinAdmin.get('/tags', async (c) => {
+  const r = await c.env.DB.prepare(
+    `SELECT t.id, t.name, t.category, t.color, (SELECT COUNT(*) FROM guest_tags g WHERE g.tag_id = t.id) AS people
+       FROM tags t ORDER BY t.category = '', lower(t.category), lower(t.name)`,
+  ).all();
+  return c.json({ rows: r.results, can_edit: c.get('pages').has('tags'), colors: TAG_COLORS });
+});
+const tagAdmin = (c: any) => (c.get('pages').has('tags') ? null : c.json({ error: 'Only super admins can change the tag library.' }, 403));
+function tagBody(b: any) {
+  const name = tagName(b?.name), category = tagName(b?.category);
+  if (!name) return 'Give the tag a name.';
+  return { name, category, color: TAG_COLORS.includes(b?.color) ? (b.color as string) : 'blue' };
+}
+const tagClash = (env: Env, v: { name: string; category: string }, id = '') =>
+  env.DB.prepare('SELECT 1 FROM tags WHERE lower(name) = lower(?) AND lower(category) = lower(?) AND id != ?').bind(v.name, v.category, id).first();
+
+checkinAdmin.post('/tags', async (c) => {
+  const no = tagAdmin(c); if (no) return no;
+  const v = tagBody(await c.req.json().catch(() => ({})));
+  if (typeof v === 'string') return c.json({ error: v }, 400);
+  if (await tagClash(c.env, v)) return c.json({ error: `There is already a tag called "${v.name}"${v.category ? ' in ' + v.category : ''}.` }, 400);
+  if ((await c.env.DB.prepare('SELECT COUNT(*) AS n FROM tags').first<{ n: number }>())!.n >= 500) return c.json({ error: 'The tag library is full (500 tags).' }, 400);
+  const id = 't_' + randomSlug(10);
+  await c.env.DB.prepare('INSERT INTO tags (id, name, category, color, created_by) VALUES (?, ?, ?, ?, ?)').bind(id, v.name, v.category, v.color, c.get('user').id).run();
+  await audit(c.env, actor(c), 'checkin.tag-create', `${v.category ? v.category + ': ' : ''}${v.name}`, clientIp(c), c.get('user').id);
+  return c.json({ id });
+});
+checkinAdmin.patch('/tags/:id', async (c) => {
+  const no = tagAdmin(c); if (no) return no;
+  const cur = await c.env.DB.prepare('SELECT id, name, category FROM tags WHERE id = ?').bind(c.req.param('id')).first<any>();
+  if (!cur) return c.json({ error: 'Not found' }, 404);
+  const v = tagBody(await c.req.json().catch(() => ({})));
+  if (typeof v === 'string') return c.json({ error: v }, 400);
+  if (await tagClash(c.env, v, cur.id)) return c.json({ error: `There is already a tag called "${v.name}"${v.category ? ' in ' + v.category : ''}.` }, 400);
+  await c.env.DB.prepare('UPDATE tags SET name = ?, category = ?, color = ? WHERE id = ?').bind(v.name, v.category, v.color, cur.id).run();
+  await audit(c.env, actor(c), 'checkin.tag-edit', `${cur.name} -> ${v.category ? v.category + ': ' : ''}${v.name}`, clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
+});
+checkinAdmin.delete('/tags/:id', async (c) => {
+  const no = tagAdmin(c); if (no) return no;
+  const cur = await c.env.DB.prepare('SELECT id, name FROM tags WHERE id = ?').bind(c.req.param('id')).first<any>();
+  if (!cur) return c.json({ error: 'Not found' }, 404);
+  const n = (await c.env.DB.prepare('SELECT COUNT(*) AS n FROM guest_tags WHERE tag_id = ?').bind(cur.id).first<{ n: number }>())!.n;
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM guest_tags WHERE tag_id = ?').bind(cur.id),
+    c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(cur.id),
+  ]);
+  await audit(c.env, actor(c), 'checkin.tag-delete', `${cur.name} (removed from ${n})`, clientIp(c), c.get('user').id);
+  return c.json({ ok: true, removed: n });
+});
+
+// Add or remove one tag on one or more attendees (the guest details window and the bulk bar on Attendees both use this).
+checkinAdmin.post('/guests/bulk-tag', async (c) => {
+  const b: any = await c.req.json().catch(() => ({}));
+  if (b.action !== 'add' && b.action !== 'remove') return c.json({ error: 'Bad action' }, 400);
+  const tag = await c.env.DB.prepare('SELECT id, name FROM tags WHERE id = ?').bind(str(b.tag_id, 40)).first<{ id: string; name: string }>();
+  if (!tag) return c.json({ error: 'That tag no longer exists.' }, 400);
+  const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map((x: unknown) => str(x, 40)).filter(Boolean))] as string[] : [];
+  if (!ids.length) return c.json({ error: 'Tick at least one person.' }, 400);
+  if (ids.length > 5000) return c.json({ error: 'Up to 5000 people at a time.' }, 400);
+  let changed = 0;
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90), qs = part.map(() => '?').join(', ');
+    const r = b.action === 'add'
+      ? await c.env.DB.prepare(`INSERT OR IGNORE INTO guest_tags (guest_id, tag_id, added_by) SELECT id, ?, ? FROM guests WHERE id IN (${qs})`).bind(tag.id, c.get('user').id, ...part).run()
+      : await c.env.DB.prepare(`DELETE FROM guest_tags WHERE tag_id = ? AND guest_id IN (${qs})`).bind(tag.id, ...part).run();
+    changed += r.meta.changes || 0;
+  }
+  const who = ids.length === 1 ? await c.env.DB.prepare('SELECT first_name, last_name FROM guests WHERE id = ?').bind(ids[0]).first<any>() : null;
+  await audit(c.env, actor(c), b.action === 'add' ? 'checkin.tag-add' : 'checkin.tag-remove',
+    `${tag.name}: ${who ? `${who.first_name} ${who.last_name}` : `${changed} of ${ids.length} selected`}`, clientIp(c), c.get('user').id);
+  return c.json({ ok: true, changed, selected: ids.length });
 });
 
 /** ISO time -> SQLite datetime text (UTC), or null. */

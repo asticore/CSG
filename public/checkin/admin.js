@@ -34,6 +34,7 @@
       '<button type="button" id="admin-subtab-movements" data-act="subtab" data-tab="movements" aria-pressed="false">Movements</button>' +
       '<button type="button" id="admin-subtab-links" data-act="subtab" data-tab="links" aria-pressed="false">Form Links</button>' +
       '<button type="button" id="admin-subtab-fields" data-act="subtab" data-tab="fields" aria-pressed="false" hidden>Field Library</button>' +
+      '<button type="button" id="admin-subtab-tags" data-act="subtab" data-tab="tags" aria-pressed="false" hidden>Tag Library</button>' +
     '</div>' +
     '<div id="admin-filters" class="ck-filters">' +
       '<select id="admin-filter-status" aria-label="Filter by status">' +
@@ -44,6 +45,7 @@
         '<option value="all">All screening</option><option value="">Not screened yet</option><option value="cleared">Screened: cleared</option><option value="flagged">Screened: flagged</option>' +
       '</select>' +
       '<select id="admin-filter-form" aria-label="Filter by form"><option value="all">All forms</option></select>' +
+      '<select id="admin-filter-tag" aria-label="Filter by tag" style="max-width:260px"><option value="all">All tags</option></select>' +
       '<div class="ck-search">' + ico('search') + '<input type="text" id="admin-search-input" aria-label="Search guests" placeholder="Search name, email, phone, code..." autocomplete="off"></div>' +
       '<span class="sp"></span><span id="admin-count" class="mut small"></span>' +
     '</div>' +
@@ -53,6 +55,9 @@
         '<option value="approved">Approved / Safe</option><option value="conditional">Conditional</option><option value="rejected">Flagged / Denied</option><option value="pending_review">Pending review</option>' +
       '</select></label>' +
       '<button type="button" class="b p sm" data-act="bulk-apply">Apply</button>' +
+      '<label class="small">Tag <select id="admin-bulk-tag" aria-label="Tag for selected people" style="max-width:240px"></select></label>' +
+      '<button type="button" class="b sm" data-act="bulk-tag" data-mode="add">Add tag</button>' +
+      '<button type="button" class="b sm" data-act="bulk-tag" data-mode="remove">Remove tag</button>' +
       '<button type="button" class="b sm" data-act="bulk-clear">Clear selection</button>' +
     '</div>' +
     '<div id="admin-panel-attendees" class="card"><table>' +
@@ -115,6 +120,20 @@
       '</div>' +
       '<div class="card"><table><thead><tr><th>Field</th><th>Type</th><th>Help / choices</th><th>Status</th><th></th></tr></thead><tbody id="fld-body"></tbody></table></div>' +
     '</div>' +
+    '<div id="admin-panel-tags" hidden>' +
+      '<div class="card pad" style="margin-bottom:14px">' +
+        '<h3 style="margin:0" id="tag-form-title">Add a tag</h3>' +
+        '<p class="small mut" style="margin:2px 0 0">Tags label attendees, for example the shule they belong to or an organisation such as QJBD, BATAR or AUJS. Only super admins can add, rename or delete tags; everyone on the check-in console can put them on attendees and filter by them. Tags never change status or screening.</p>' +
+        '<div class="grid2" style="margin-top:12px">' +
+          '<label>Tag name<input type="text" id="tag-name" maxlength="40" placeholder="e.g. AUJS"></label>' +
+          '<label>Category (groups tags in lists)<input type="text" id="tag-cat" maxlength="40" list="tag-cats" placeholder="e.g. Shule or Organisation"><datalist id="tag-cats"></datalist></label>' +
+          '<label>Colour<select id="tag-color"><option value="blue">Blue</option><option value="green">Green</option><option value="amber">Amber</option><option value="purple">Purple</option><option value="grey">Grey</option></select></label>' +
+        '</div>' +
+        '<div class="ck-linkacts"><button type="button" class="b p" id="tag-save" data-act="tag-save">' + ico('plus') + 'Add tag</button>' +
+          '<button type="button" class="b" id="tag-cancel" data-act="tag-cancel" hidden>Cancel edit</button><span id="tag-err" class="small bad-t" role="alert"></span></div>' +
+      '</div>' +
+      '<div class="card"><table><thead><tr><th>Tag</th><th>Category</th><th>People</th><th></th></tr></thead><tbody id="tag-body"></tbody></table></div>' +
+    '</div>' +
     '<div id="photo-zoom" class="overlay" role="dialog" aria-modal="true" aria-label="Licence photo" style="z-index:2100;align-items:center" hidden><img id="photo-zoom-img" alt="Driver\'s licence" style="max-width:100%;max-height:90dvh;border-radius:10px;background:#000"></div>' +
     '<div id="modal-guest-details" class="overlay" role="dialog" aria-modal="true" aria-label="Guest details" hidden><div class="modal">' +
       '<div class="ck-modal-hd"><div><h2 id="modal-det-name">Guest details</h2><span id="modal-det-token" class="ck-tok">#--</span></div>' +
@@ -128,6 +147,9 @@
         '<div><small>Screening</small><span id="modal-det-screening">--</span></div>' +
         '<div><small>Forms</small><span id="modal-det-forms">--</span></div>' +
       '</div>' +
+      '<div class="ck-lbl">Tags</div>' +
+      '<div class="ck-box"><div id="modal-det-tags"></div>' +
+        '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><select id="modal-tag-add" aria-label="Tag to add" style="flex:1;min-width:160px"></select><button type="button" class="b sm" data-act="tag-add-one">' + ico('plus') + 'Add tag</button></div></div>' +
       '<div class="ck-lbl">Community voucher / verifier</div>' +
       '<div id="modal-det-vouch-box" class="ck-box">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">' +
@@ -192,13 +214,127 @@
     window.scrollTo(window.scrollX, y);
   }
 
+  /* ---------- tags ---------- */
+  var TAG_CLASS = { blue: '', green: 'g', amber: 'w', purple: 't-purple', grey: 't-grey' };
+  function tagOf(id) { return state.tags.filter(function (t) { return t.id === id; })[0]; }
+  function tagIds(r) { return String(r.tags || '').split(',').filter(function (id) { return id && tagOf(id); }); }
+  function tagLabel(t) { return (t.category ? t.category + ': ' : '') + t.name; }
+  function tagChip(t, removable) {
+    return '<span class="tag ' + (TAG_CLASS[t.color] || '') + '" title="' + esc(tagLabel(t)) + '">' + esc(t.name) +
+      (removable ? ' <button type="button" class="ck-linkbtn" data-act="tag-rm-one" data-tag="' + esc(t.id) + '" aria-label="Remove tag ' + esc(t.name) + '" style="color:inherit;padding:0 0 0 2px">×</button>' : '') + '</span>';
+  }
+  /** <option>s grouped by category. */
+  function tagOptions(skip) {
+    var groups = {}, order = [];
+    state.tags.forEach(function (t) { if (skip && skip[t.id]) return; var k = t.category || 'Other'; if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(t); });
+    return order.map(function (k) { return '<optgroup label="' + esc(k) + '">' + groups[k].map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>'; }).join('') + '</optgroup>'; }).join('');
+  }
+  function fillTagSelects() {
+    var f = $('admin-filter-tag'), cur = f.value;
+    f.innerHTML = '<option value="all">All tags</option><option value="none">No tags</option>' + tagOptions();
+    f.value = cur === 'none' || tagOf(cur) ? cur : 'all';
+    var b = $('admin-bulk-tag'), bc = b.value;
+    b.innerHTML = state.tags.length ? tagOptions() : '<option value="">No tags yet</option>';
+    if (tagOf(bc)) b.value = bc;
+    $('tag-cats').innerHTML = ['Shule', 'Organisation'].concat(state.tags.map(function (t) { return t.category; })).filter(function (c, i, a) { return c && a.indexOf(c) === i; }).map(function (c) { return '<option value="' + esc(c) + '">'; }).join('');
+  }
+  async function loadTags() {
+    try {
+      var j = await api('GET', '/api/checkin/tags');
+      var s = JSON.stringify(j);
+      if (s === sig.tags) return;
+      sig.tags = s;
+      state.tags = j.rows || []; state.canTag = !!j.can_edit;
+      setHidden($('admin-subtab-tags'), !state.canTag);
+      fillTagSelects();
+      if (state.tab === 'tags') renderTagLib();
+      renderAttendees();
+      if (detailId) renderDetailTags();
+    } catch (e) { /* tags are optional */ }
+  }
+  function renderTagLib() {
+    $('tag-body').innerHTML = state.tags.map(function (t) {
+      return '<tr><td>' + tagChip(t) + '</td><td class="small">' + esc(t.category || 'Other') + '</td>' +
+        '<td class="small"><button type="button" class="ck-linkbtn" data-act="tag-people" data-id="' + esc(t.id) + '">' + esc(t.people) + ' ' + (+t.people === 1 ? 'person' : 'people') + '</button></td>' +
+        '<td style="text-align:right;white-space:nowrap"><button type="button" class="b sm" data-act="tag-edit" data-id="' + esc(t.id) + '">' + ico('edit') + 'Edit</button> ' +
+        '<button type="button" class="b sm d" data-act="tag-del" data-id="' + esc(t.id) + '">' + ico('trash') + 'Delete</button></td></tr>';
+    }).join('') || '<tr><td colspan="4" class="ck-empty">No tags yet. Add the first one above.</td></tr>';
+  }
+  function tagReset() {
+    state.tagEdit = null;
+    $('tag-form-title').textContent = 'Add a tag';
+    $('tag-save').innerHTML = ico('plus') + 'Add tag';
+    setHidden($('tag-cancel'), true);
+    $('tag-name').value = ''; $('tag-cat').value = ''; $('tag-color').value = 'blue'; $('tag-err').textContent = '';
+  }
+  function tagEdit(id) {
+    var t = tagOf(id); if (!t) return;
+    state.tagEdit = id;
+    $('tag-form-title').textContent = 'Edit tag: ' + t.name;
+    $('tag-save').innerHTML = 'Save changes';
+    setHidden($('tag-cancel'), false);
+    $('tag-name').value = t.name; $('tag-cat').value = t.category || ''; $('tag-color').value = t.color || 'blue'; $('tag-err').textContent = '';
+    $('tag-form-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  async function tagSave() {
+    var body = { name: $('tag-name').value.trim(), category: $('tag-cat').value.trim(), color: $('tag-color').value };
+    try {
+      if (state.tagEdit) await api('PATCH', '/api/checkin/tags/' + encodeURIComponent(state.tagEdit), body);
+      else await api('POST', '/api/checkin/tags', body);
+      tagReset();
+      await loadTags();
+    } catch (e) { if (e.message !== 'Signed out') $('tag-err').textContent = e.message; }
+  }
+  async function tagDelete(id) {
+    var t = tagOf(id); if (!t) return;
+    if (!confirm('Delete the tag "' + tagLabel(t) + '"?' + (+t.people ? ' It comes off ' + t.people + ' ' + (+t.people === 1 ? 'person' : 'people') + '.' : '') + ' This cannot be undone.')) return;
+    try { await api('DELETE', '/api/checkin/tags/' + encodeURIComponent(id)); if (state.tagEdit === id) tagReset(); await loadTags(); await loadAll(true); }
+    catch (e) { if (e.message !== 'Signed out') alert(e.message); }
+  }
+  async function tagPeople(ids, tagId, mode) {
+    return api('POST', '/api/checkin/guests/bulk-tag', { ids: ids, tag_id: tagId, action: mode });
+  }
+  async function bulkTag(btn, mode) {
+    var ids = selectedIds(), t = tagOf($('admin-bulk-tag').value);
+    if (!ids.length || !t) { if (!t) alert(state.canTag ? 'Add a tag in the Tag Library first.' : 'No tags yet. A super admin adds them in the Tag Library.'); return; }
+    if (!confirm((mode === 'add' ? 'Add the tag "' + tagLabel(t) + '" to ' : 'Remove the tag "' + tagLabel(t) + '" from ') + ids.length + ' ' + (ids.length === 1 ? 'person' : 'people') + '?')) return;
+    btn.disabled = true;
+    try {
+      var j = await tagPeople(ids, t.id, mode);
+      alert(j.changed + ' ' + (j.changed === 1 ? 'person' : 'people') + (mode === 'add' ? ' tagged' : ' untagged') + ' "' + t.name + '"' + (j.changed < ids.length ? ' (' + (ids.length - j.changed) + (mode === 'add' ? ' already had it)' : ' did not have it)') : '') + '.');
+    } catch (e) { if (e.message !== 'Signed out') alert('Could not update tags: ' + e.message); }
+    btn.disabled = false;
+    await loadAll(true);
+    loadTags();
+  }
+  function renderDetailTags() {
+    var el = $('modal-det-tags'); if (!el || !detailId) return;
+    var have = {}; (state.detailTags || []).forEach(function (id) { have[id] = 1; });
+    var mine = state.tags.filter(function (t) { return have[t.id]; });
+    el.innerHTML = mine.length ? mine.map(function (t) { return tagChip(t, true); }).join('') : '<span class="small mut">No tags</span>';
+    var opts = tagOptions(have);
+    $('modal-tag-add').innerHTML = opts || '<option value="">' + (state.tags.length ? 'Every tag is on already' : 'No tags in the library yet') + '</option>';
+  }
+  async function tagOne(tagId, mode) {
+    if (!detailId || !tagId) return;
+    var id = detailId;
+    try { await tagPeople([id], tagId, mode); }
+    catch (e) { if (e.message !== 'Signed out') alert('Could not update tags: ' + e.message); return; }
+    if (detailId !== id) return;
+    if (mode === 'add') state.detailTags = (state.detailTags || []).concat([tagId]);
+    else state.detailTags = (state.detailTags || []).filter(function (x) { return x !== tagId; });
+    renderDetailTags();
+    loadAll(true).catch(function () {});
+  }
+
   /* ---------- attendees ---------- */
   function filteredRows() {
-    var f = $('admin-filter-status').value, sc = $('admin-filter-screen').value, fm = $('admin-filter-form').value, q = $('admin-search-input').value.toLowerCase().trim().replace(/^#/, '');
+    var f = $('admin-filter-status').value, sc = $('admin-filter-screen').value, fm = $('admin-filter-form').value, tg = $('admin-filter-tag').value, q = $('admin-search-input').value.toLowerCase().trim().replace(/^#/, '');
     return state.rows.filter(function (r) {
       if (f !== 'all' && r.status !== f) return false;
       if (sc !== 'all' && (r.screening || '') !== sc) return false;
       if (fm !== 'all' && String(r.forms || '').split(',').indexOf(fm) < 0) return false;
+      if (tg === 'none' ? tagIds(r).length : tg !== 'all' && tagIds(r).indexOf(tg) < 0) return false;
       return (r.first_name + ' ' + r.last_name + ' ' + (r.email || '') + ' ' + (r.phone || '') + ' ' + (r.token || '')).toLowerCase().indexOf(q) >= 0;
     });
   }
@@ -216,7 +352,8 @@
         return '<tr' + (state.sel[r.id] ? ' class="sel"' : '') + '>' +
           '<td class="ck-cb"><input type="checkbox" data-chg="sel" data-id="' + esc(r.id) + '"' + (state.sel[r.id] ? ' checked' : '') + ' aria-label="Select ' + esc(r.first_name + ' ' + r.last_name) + '"></td>' +
           '<td><span class="ck-tok">#' + esc(r.token || 'N/A') + '</span></td>' +
-          '<td><b>' + esc(r.first_name) + ' ' + esc(r.last_name) + '</b>' + (!r.is_primary ? ' <span class="tag">Family</span>' : '') + (r.notes_count ? ' <span class="tag" title="Notes">' + esc(r.notes_count) + ' note' + (+r.notes_count === 1 ? '' : 's') + '</span>' : '') + conn + '</td>' +
+          '<td><b>' + esc(r.first_name) + ' ' + esc(r.last_name) + '</b>' + (!r.is_primary ? ' <span class="tag">Family</span>' : '') + (r.notes_count ? ' <span class="tag" title="Notes">' + esc(r.notes_count) + ' note' + (+r.notes_count === 1 ? '' : 's') + '</span>' : '') + conn +
+          (tagIds(r).length ? '<div>' + tagIds(r).map(function (id) { return tagChip(tagOf(id)); }).join('') + '</div>' : '') + '</td>' +
           '<td class="small mut">' + esc(r.family_rel || (r.is_primary ? 'Primary contact' : 'Relative')) + '</td>' +
           '<td class="small">' + esc(r.phone || r.email || '--') + '</td>' +
           '<td>' + id + '</td>' +
@@ -238,7 +375,7 @@
   }
   function renderBulk(rows) {
     var ids = selectedIds(), all = $('admin-sel-all');
-    setHidden($('admin-bulk'), !ids.length);
+    setHidden($('admin-bulk'), !ids.length || state.tab !== 'attendees');
     $('admin-bulk-count').textContent = ids.length + ' selected';
     var shown = (rows || filteredRows()).filter(function (r) { return state.sel[r.id]; }).length;
     var total = (rows || filteredRows()).length;
@@ -620,6 +757,7 @@
     if (state.tab === 'movements') jobs.push(loadMovements(force));
     // Links feed the form filter on the attendees tab too; refresh them every poll on the links tab, otherwise every ~30s.
     if (state.tab === 'links' || force || ++state.linkTick % 10 === 0) jobs.push(loadLinks(force));
+    if (++state.tagTick % 10 === 0) jobs.push(loadTags());
     await Promise.all(jobs);
   }
   async function poll() {
@@ -631,14 +769,16 @@
 
   function switchTab(tab) {
     state.tab = tab;
-    ['attendees', 'movements', 'links', 'fields'].forEach(function (t) {
+    ['attendees', 'movements', 'links', 'fields', 'tags'].forEach(function (t) {
       var b = $('admin-subtab-' + t);
       b.classList.toggle('on', t === tab);
       b.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
       setHidden($('admin-panel-' + t), t !== tab);
     });
     setHidden($('admin-filters'), tab !== 'attendees');
+    renderBulk();
     if (tab === 'fields') renderFieldLib();
+    if (tab === 'tags') { renderTagLib(); loadTags(); }
     loadAll(true).catch(function () {});
   }
 
@@ -705,6 +845,8 @@
       return '<div class="ck-fam"><span class="mut">' + esc(a.label || a.field_id) + '</span><span style="text-align:right;word-break:break-word">' + v + '</span></div>';
     }).join('') : '<span class="small mut">No other answers</span>';
     renderNotes(j.notes);
+    state.detailTags = j.tags || [];
+    renderDetailTags();
 
     setHidden($('modal-guest-details'), false);
     document.body.style.overflow = 'hidden';
@@ -794,11 +936,12 @@
   }
   function exportCsv() {
     var linkName = {}; state.links.forEach(function (l) { linkName[l.slug] = l.label || 'Form'; });
-    var head = ['Token', 'First', 'Last', 'Email', 'Phone', 'Status', 'Screening', 'Forms', 'Primary/Family', 'Relationship', 'Group with', 'Checked in', 'ID photos', 'Other answers', 'Source', 'Created'];
+    var head = ['Token', 'First', 'Last', 'Email', 'Phone', 'Status', 'Screening', 'Forms', 'Primary/Family', 'Relationship', 'Group with', 'Tags', 'Checked in', 'ID photos', 'Other answers', 'Source', 'Created'];
     var lines = [head].concat(state.rows.map(function (r) {
       return [r.token, r.first_name, r.last_name, r.email, r.phone, r.status, r.screening || 'not screened',
         String(r.forms || '').split(',').filter(Boolean).map(function (s) { return linkName[s] || 'Deleted link'; }).join('; '), r.is_primary ? 'Primary' : 'Family', r.family_rel || '',
         r.parent_id && r.parent_first != null ? r.parent_first + ' ' + r.parent_last + ' (#' + r.parent_token + ')' : '',
+        tagIds(r).map(function (id) { return tagLabel(tagOf(id)); }).join('; '),
         r.checked_in ? 'Yes' : 'No', r.has_licence ? 'Front + back' : r.has_front ? 'Front only' : r.has_back ? 'Back only' : 'No', r.answers || '', r.source || '', r.created_at || ''];
     })).map(function (row) { return row.map(csvCell).join(','); });
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -822,6 +965,17 @@
       case 'inspect': openDetails(d.id); break;
       case 'bulk-apply': bulkApply(b); break;
       case 'bulk-clear': state.sel = {}; renderAttendees(); break;
+      case 'bulk-tag': bulkTag(b, d.mode); break;
+      case 'tag-add-one': tagOne($('modal-tag-add').value, 'add'); break;
+      case 'tag-rm-one': tagOne(d.tag, 'remove'); break;
+      case 'tag-save': tagSave(); break;
+      case 'tag-cancel': tagReset(); break;
+      case 'tag-edit': tagEdit(d.id); break;
+      case 'tag-del': tagDelete(d.id); break;
+      case 'tag-people':
+        $('admin-filter-tag').value = d.id; $('admin-filter-form').value = 'all'; $('admin-filter-screen').value = 'all'; $('admin-filter-status').value = 'all';
+        switchTab('attendees');
+        break;
       case 'close-modal': closeDetails(); break;
       case 'toggle-voucher': setHidden($('modal-det-vouch-expansion'), !$('modal-det-vouch-expansion').hidden); break;
       case 'delete-guest': deleteGuest(); break;
@@ -841,7 +995,7 @@
       case 'link-edit': editLink(d.slug); break;
       case 'qr-png': qrPng(d.slug, d.label); break;
       case 'link-people':
-        $('admin-filter-form').value = d.slug; $('admin-filter-screen').value = 'all'; $('admin-filter-status').value = 'all';
+ $('admin-filter-tag').value = 'all';
         switchTab('attendees');
         break;
       case 'link-toggle':
@@ -861,7 +1015,7 @@
     else if (t.id === 'admin-sel-all') toggleAll(t);
     else if (t.getAttribute && t.getAttribute('data-chg') === 'status') changeStatus(t);
     else if (t.getAttribute && t.getAttribute('data-chg') === 'screen') changeScreening(t);
-    else if (t.id === 'admin-filter-status' || t.id === 'admin-filter-screen' || t.id === 'admin-filter-form') renderAttendees();
+    else if (t.id === 'admin-filter-status' || t.id === 'admin-filter-screen' || t.id === 'admin-filter-form' || t.id === 'admin-filter-tag') renderAttendees();
     else if (t.getAttribute && t.getAttribute('data-lay')) { state.layoutTouched = true; layChange(t); }
     else if (t.id === 'fld-type') setHidden($('fld-opts-wrap'), t.value !== 'select');
     else if (t.id === 'admin-file-input') handleImport(t);
@@ -878,8 +1032,8 @@
   function mount(el) {
     if (root) unmount();
     root = el;
-    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null, sel: {} };
-    sig = { rows: '', movements: '', links: '' };
+    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null, sel: {}, tagTick: 0, tags: [], canTag: false, tagEdit: null, detailTags: [] };
+    sig = { rows: '', movements: '', links: '', tags: '' };
     detailId = null; detailSeq = 0; polling = false;
     root.innerHTML = TEMPLATE;
     listen(root, 'click', onClick);
@@ -895,6 +1049,7 @@
     timer = setInterval(poll, 3000);
     resetBuilder();
     loadFields();
+    loadTags();
     loadEvents();
     loadAll(true).catch(function (e) {
       if (e.message !== 'Signed out' && $('admin-table-body')) $('admin-table-body').innerHTML = '<tr><td colspan="9" class="ck-empty bad-t">' + esc(e.message) + '</td></tr>';

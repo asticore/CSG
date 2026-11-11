@@ -10,7 +10,15 @@
     ['team', 'Team members', 'Everyone else working this event.']
   ];
   var ROLE_NAME = {}; ROLES.forEach(function (r) { ROLE_NAME[r[0]] = r[1]; });
-  var GATE_MS = 6 * 3600000;
+  /** Gate window per event: minutes before start / after end (defaults: 6 hours before, closes at the end). */
+  function openMin(e) { return e && e.gate_open_before_min != null ? +e.gate_open_before_min : 360; }
+  function closeMin(e) { return e && e.gate_close_after_min != null ? +e.gate_close_after_min : 0; }
+  function span(min) {
+    if (min >= 1440 && min % 1440 === 0) return (min / 1440) + (min === 1440 ? ' day' : ' days');
+    if (min >= 60 && min % 60 === 0) return (min / 60) + 'h';
+    if (min > 60) return Math.floor(min / 60) + 'h ' + (min % 60) + 'm';
+    return min + ' min';
+  }
 
   function ensureCss() {
     if (document.querySelector('link[data-csg-events]')) return;
@@ -37,10 +45,10 @@
   }
   function stateHtml(e, open) {
     var now = Date.now();
-    if (now > Date.parse(e.ends_at)) return '<span class="ev-state ended">Ended</span>';
+    if (now > Date.parse(e.ends_at) + closeMin(e) * 60000) return '<span class="ev-state ended">Ended</span>';
     if (open) return '<span class="ev-state open"><span class="ev-dot"></span>Gate open</span>';
-    var o = D(Date.parse(e.starts_at) - GATE_MS);
-    return '<span class="ev-state">Gate opens 6h before start (' + esc(fmtDay(o) + ' ' + fmtTime(o)) + ')</span>';
+    var o = D(Date.parse(e.starts_at) - openMin(e) * 60000);
+    return '<span class="ev-state">Gate opens ' + (openMin(e) ? esc(span(openMin(e))) + ' before start' : 'at the start') + ' (' + esc(fmtDay(o) + ' ' + fmtTime(o)) + ')</span>';
   }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function dateVal(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -127,6 +135,8 @@
       '<div class="ev-when" style="margin:4px 0 8px">' + esc(range(e)) + '</div>' +
       '<div>' + stateHtml(e, d.gate_open) + roleBadges(my) + '</div>' +
       (e.notes ? '<div class="ev-body" style="margin-top:10px">' + esc(e.notes) + '</div>' : '') +
+      '<div class="ev-meta" style="margin-top:10px">Gate: opens ' + (openMin(e) ? esc(span(openMin(e))) + ' before the start' : 'at the start') + ', closes ' + (closeMin(e) ? esc(span(closeMin(e))) + ' after the end' : 'at the end') + '. ' +
+        'Conditions of Entry: ' + (e.conditions ? 'custom for this event' : 'standard') + ' <button type="button" class="ev-linkbtn" data-act="conditions">View</button></div>' +
       (d.gate_open ? '<div style="margin-top:14px"><button type="button" class="b p ev-gatebtn" data-act="gate">Open gate for this event</button></div>' : '') + '</div>' +
       '<div class="ev-sec"><div class="ev-bar" style="margin-bottom:4px"><h3>Team &amp; roles</h3><span class="sp"></span>' + (mgr && !editRoles ? '<button type="button" class="b sm" data-act="roles-edit">Assign roles</button>' : '') + '</div>' +
         '<p class="ev-help">The Duty Officer covers every event at every site. The Shift Supervisor heads this event. SOC runs the cameras; R&amp;A reviews people.</p>' +
@@ -174,6 +184,12 @@
       '<label class="fld">End time<input id="evf-end" type="time" value="' + (n ? timeVal(n) : '') + '"></label></div>' +
       '<div class="small mut" style="margin-bottom:8px">If the end is earlier than the start, the event ends the next day.</div>' +
       '<label class="fld">Notes<textarea id="evf-notes" rows="3" maxlength="2000">' + esc(e ? e.notes : '') + '</textarea></label>' +
+      '<div class="row2"><label class="fld">Gate opens (hours before start)<input id="evf-open" type="number" min="0" max="336" step="0.25" value="' + (openMin(e) / 60) + '"></label>' +
+      '<label class="fld">Gate closes (hours after end)<input id="evf-close" type="number" min="0" max="48" step="0.25" value="' + (closeMin(e) / 60) + '"></label></div>' +
+      '<div class="small mut" style="margin-bottom:8px">Rostered team members can use the gate desk for this event only inside this window.</div>' +
+      '<label class="fld">Conditions of Entry<textarea id="evf-conditions" rows="8" maxlength="40000" placeholder="Leave empty to use the standard Conditions of Entry.">' + esc(e ? e.conditions : '') + '</textarea></label>' +
+      '<div class="small mut" style="margin-bottom:8px">Guests must accept these on every form linked to this event. Leave a blank line between paragraphs; start a line with "# " for a heading. ' +
+        '<button type="button" class="ev-linkbtn" data-act="cond-standard">Start from the standard text</button></div>' +
       '<div class="ev-err" id="evf-err" role="alert"></div>' +
       '<div class="acts"><button type="button" class="b" data-act="modal-close">Cancel</button><button type="button" class="b p" data-act="event-save" data-id="' + esc(e ? e.id : '') + '">' + (e ? 'Save' : 'Create event') + '</button></div>';
   }
@@ -184,11 +200,21 @@
     var a = new Date(d + 'T' + st), b = new Date(d + 'T' + en);
     if (isNaN(a) || isNaN(b)) { err.textContent = 'Check the date and times.'; return; }
     if (b <= a) b = new Date(b.getTime() + 86400000);
-    var body = { name: name, site: v('site').trim(), starts_at: a.toISOString(), ends_at: b.toISOString(), notes: v('notes').trim() };
+    var ob = v('open'), cb = v('close');
+    if (ob !== '' && (isNaN(+ob) || +ob < 0 || +ob > 336)) { err.textContent = 'Gate opening: 0 to 336 hours before the start.'; return; }
+    if (cb !== '' && (isNaN(+cb) || +cb < 0 || +cb > 48)) { err.textContent = 'Gate closing: 0 to 48 hours after the end.'; return; }
+    var body = { name: name, site: v('site').trim(), starts_at: a.toISOString(), ends_at: b.toISOString(), notes: v('notes').trim(),
+      gate_open_before_min: ob === '' ? 360 : Math.round(+ob * 60), gate_close_after_min: cb === '' ? 0 : Math.round(+cb * 60), conditions: v('conditions').trim() };
     var r = await api(id ? 'PUT' : 'POST', id ? '/api/events/' + encodeURIComponent(id) : '/api/events', body);
     if (!r.ok) { err.textContent = r.data.error || 'Could not save.'; return; }
     closeModal(); toast(id ? 'Event saved' : 'Event created');
     if (id) loadDetail(id, true); else { var nid = r.data.id; await loadList(); if (nid) loadDetail(nid); }
+  }
+  /** Conditions text: blank line between paragraphs, "# " starts a heading. Rendered as text only. */
+  function conditionsView(text, name) {
+    return '<h2>Conditions of Entry</h2><div class="ev-site" style="margin-bottom:8px">' + esc(name) + '</div><div class="ev-cond">' +
+      String(text || '').split(/\n\s*\n/).map(function (p) { p = p.trim(); return !p ? '' : p.indexOf('# ') === 0 ? '<h4>' + esc(p.slice(2)) + '</h4>' : '<p>' + esc(p) + '</p>'; }).join('') +
+      '</div><div class="acts"><button type="button" class="b" data-act="modal-close">Close</button></div>';
   }
   function listForm(it) {
     return '<h2>' + (it ? 'Edit list' : 'Add list') + '</h2><label class="fld">Title<input id="evl-title" maxlength="160" value="' + esc(it ? it.title : '') + '"></label>' +
@@ -213,6 +239,12 @@
         case 'back': editRoles = false; await loadList(); break;
         case 'edit': openModal(eventForm(detail.event)); break;
         case 'modal-close': closeModal(); break;
+        case 'cond-standard':
+          var ta = root.querySelector('#evf-conditions');
+          if (ta.value.trim() && !confirm('Replace the text in the box with the standard Conditions of Entry?')) break;
+          ta.value = (detail && detail.default_conditions) || (list && list.default_conditions) || '';
+          break;
+        case 'conditions': openModal(conditionsView(detail.event.conditions || detail.default_conditions, detail.event.name)); break;
         case 'event-save': await saveEvent(b.getAttribute('data-id')); break;
         case 'delete':
           if (!confirm('Delete "' + detail.event.name + '"? Roles and documents for it are removed too.')) break;

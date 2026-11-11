@@ -66,3 +66,7 @@
 .gt-empty{text-align:center;padding:40px 18px}
 .gt-empty h3{margin:0 0 8px;font-size:20px;color:var(--h2)}
 @media(max-width:700px){.gt-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.gt-stats .ck-stat .n{font-size:34px}}
+.ev-linkbtn{border:0;background:none;padding:0;color:var(--blue);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline}
+.ev-cond{max-height:60dvh;overflow:auto;font-size:13.5px;line-height:1.55;white-space:pre-line}
+.ev-cond h4{margin:12px 0 2px;font-size:14px;color:var(--h2)}
+.ev-cond p{margin:0 0 8px}

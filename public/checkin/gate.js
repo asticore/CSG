@@ -16,6 +16,7 @@
   var TEMPLATE = '<div class="ck-root">' +
     '<div class="ck-head" style="max-width:1000px"><div><h2 style="margin:0">Gate</h2><div class="ck-sub">Find an attendee, check them in or out</div></div></div>' +
     '<div id="gate-body" style="max-width:1000px"></div>' +
+    '<div id="gate-cond-modal" class="overlay" role="dialog" aria-modal="true" aria-label="Conditions of Entry" hidden><div class="modal ev-modal"><h2>Conditions of Entry</h2><div id="gate-cond-name" class="ev-site" style="margin-bottom:8px"></div><div id="gate-cond-body" class="ev-cond"></div><div class="acts"><button type="button" class="b" data-act="cond-close">Close</button></div></div></div>' +
     '<div id="gate-photo-modal" class="overlay" role="dialog" aria-modal="true" aria-label="Licence photo" style="align-items:center" hidden><img id="gate-photo-img" alt="Driver\'s licence" style="max-width:100%;max-height:90dvh;border-radius:10px;background:#000"></div>' +
   '</div>';
   var MAIN = '<div id="gate-eventbar"></div>' +
@@ -78,19 +79,29 @@
     var a = new Date(e.starts_at), b = new Date(e.ends_at), o = { weekday: 'short', day: 'numeric', month: 'short' }, t = { hour: 'numeric', minute: '2-digit' };
     return a.toLocaleDateString(undefined, o) + ' ' + a.toLocaleTimeString(undefined, t) + ' - ' + (a.toDateString() === b.toDateString() ? '' : b.toLocaleDateString(undefined, o) + ' ') + b.toLocaleTimeString(undefined, t);
   }
+  var defaultConditions = '';
+  function openConditions() {
+    var e = curEvent();
+    $('gate-cond-name').textContent = e ? e.name : '';
+    $('gate-cond-body').innerHTML = String((e && e.conditions) || defaultConditions).split(/\n\s*\n/).map(function (p) {
+      p = p.trim(); return !p ? '' : p.indexOf('# ') === 0 ? '<h4>' + esc(p.slice(2)) + '</h4>' : '<p>' + esc(p) + '</p>';
+    }).join('');
+    $('gate-cond-modal').hidden = false;
+  }
   function curEvent() { return events.filter(function (e) { return e.id === evId; })[0]; }
 
   /* ---------- event selection ---------- */
   function emptyState(msg) {
     stopPolling();
-    $('gate-body').innerHTML = '<div class="card pad gt-empty"><h3>No event to work</h3><p class="mut" style="margin:0 0 14px">' + esc(msg || 'You are not rostered on an event that is open right now. The gate opens 6 hours before your shift.') + '</p><button type="button" class="b" data-act="reload">Check again</button></div>';
+    $('gate-body').innerHTML = '<div class="card pad gt-empty"><h3>No event to work</h3><p class="mut" style="margin:0 0 14px">' + esc(msg || 'You are not rostered on an event that is open right now. The gate opens before your shift; the event team sets the time for each event.') + '</p><button type="button" class="b" data-act="reload">Check again</button></div>';
   }
   function eventProblem(msg) { if (root) emptyState(msg); }
   function renderEventBar() {
     var e = curEvent(), bar = $('gate-eventbar');
     if (!bar) return;
     bar.innerHTML = '<div class="card gt-event"><div class="info"><div class="thlbl">Event</div><div class="nm">' + esc(e ? e.name : '') + '</div>' +
-      '<div class="sub">' + esc((e && e.site ? e.site + ' - ' : '') + (e ? evRange(e) : '')) + '</div></div>' +
+      '<div class="sub">' + esc((e && e.site ? e.site + ' - ' : '') + (e ? evRange(e) : '')) + '</div>' +
+      '<button type="button" class="ev-linkbtn small" data-act="cond-open">Conditions of Entry' + (e && e.conditions ? ' (this event)' : '') + '</button></div>' +
       (events.length > 1 ? '<select id="gate-event-select" aria-label="Choose event">' + events.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === evId ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select>' : '') + '</div>';
   }
   function chooseEvent(id) {
@@ -106,7 +117,8 @@
     try { r = await api('GET', '/api/events'); } catch (e) { if (e.message !== 'Signed out' && e.message !== 'Event required') $('gate-body').innerHTML = '<div class="note err">Could not reach the server.</div>'; return; }
     if (!r.ok) { $('gate-body').innerHTML = '<div class="note err">' + esc(r.data.error || 'Could not load your events.') + '</div>'; return; }
     var now = Date.now();
-    events = (r.data.events || []).filter(function (e) { return e.gate_open && now <= Date.parse(e.ends_at); });
+    defaultConditions = r.data.default_conditions || '';
+    events = (r.data.events || []).filter(function (e) { return e.gate_open && now <= Date.parse(e.ends_at) + (+e.gate_close_after_min || 0) * 60000; });
     var saved = ''; try { saved = localStorage.getItem(LS) || ''; } catch (e) {}
     var pick = events.filter(function (e) { return e.id === saved; })[0] ||
       events.filter(function (e) { return now >= Date.parse(e.starts_at); })[0] || events[0];
@@ -217,7 +229,8 @@
   function renderDetail(d) {
     var g = d.guest, el = $('gate-detail'), st = STATUS_BANNER[g.status] || STATUS_BANNER.pending_review;
     var voucher = ((g.verifier_first_name || '') + ' ' + (g.verifier_last_name || '')).trim();
-    var alertBox = st[2] ? '<div class="ck-alert ' + st[0] + '">' + esc(st[2]) + '</div>' : '';
+    var alertBox = (st[2] ? '<div class="ck-alert ' + st[0] + '">' + esc(st[2]) + '</div>' : '') +
+      (g.screening === 'flagged' ? '<div class="ck-alert r">Flagged in pre-event screening. Read the notes below and tell your supervisor before admitting.</div>' : '');
     var keepNote = $('gate-note-input') ? $('gate-note-input').value : '';
     var group = (d.group || []);
     el.innerHTML = '<div class="card pad ck-detail">' +
@@ -316,6 +329,7 @@
   function onKey(e) {
     if (!root) return;
     if (e.key === 'Escape' && !$('gate-photo-modal').hidden) { $('gate-photo-modal').hidden = true; return; }
+    if (e.key === 'Escape' && !$('gate-cond-modal').hidden) { $('gate-cond-modal').hidden = true; return; }
     if (e.key === 'Enter' && e.target && e.target.getAttribute && e.target.getAttribute('data-act') === 'zoom') zoom(e.target.getAttribute('data-src'));
     if (e.target && e.target.id === 'gate-search-input') onSearchKey(e);
   }
@@ -336,6 +350,8 @@
       case 'close-detail': closeDetail(); break;
       case 'add-note': addNote(); break;
       case 'zoom': zoom(b.getAttribute('data-src')); break;
+      case 'cond-open': openConditions(); break;
+      case 'cond-close': $('gate-cond-modal').hidden = true; break;
     }
   }
   function listen(target, type, fn) { target.addEventListener(type, fn); bound.push([target, type, fn]); }

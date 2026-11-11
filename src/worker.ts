@@ -299,7 +299,7 @@ app.get('*', async (c) => {
   if (path === '/login') return serve(c, '/login.html');
   if (path === '/setup') return (await userCount(c.env)) === 0 ? serve(c, '/setup.html') : c.notFound();
   const fm = path.match(/^\/f\/([A-Za-z0-9]{24})$/);
-  if (fm) return (await isLiveLink(c.env, fm[1])) ? serve(c, '/checkin/form.html') : serve(c, '/checkin/expired.html');
+  if (fm) return (await isLiveLink(c.env, fm[1])) ? serve(c, '/checkin/form.html') : serve(c, '/checkin/expired.html'); // live or opening later
   if (path === '/setup.js') return (await userCount(c.env)) === 0 ? serve(c, path) : c.notFound();
 
   const u = await sessionUser(c);

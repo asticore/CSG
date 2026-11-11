@@ -621,6 +621,23 @@ checkinAdmin.delete('/guests/:id/notes/:note', async (c) => {
   return c.json({ ok: true });
 });
 
+// Bulk status change for the ticked rows on the Attendees list. Only the people listed change (no family cascade).
+checkinAdmin.post('/guests/bulk-status', async (c) => {
+  const b: any = await c.req.json().catch(() => ({}));
+  if (!STATUSES.includes(b.status)) return c.json({ error: 'Bad status' }, 400);
+  const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map((x: unknown) => str(x, 40)).filter(Boolean))] as string[] : [];
+  if (!ids.length) return c.json({ error: 'Tick at least one person.' }, 400);
+  if (ids.length > 5000) return c.json({ error: 'Up to 5000 people at a time.' }, 400);
+  let changed = 0;
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const r = await c.env.DB.prepare(`UPDATE guests SET status = ?, updated_at = datetime('now') WHERE status != ? AND id IN (${part.map(() => '?').join(', ')})`).bind(b.status, b.status, ...part).run();
+    changed += r.meta.changes || 0;
+  }
+  await audit(c.env, actor(c), 'checkin.status-bulk', `${changed} of ${ids.length} selected -> ${b.status}`, clientIp(c), c.get('user').id);
+  return c.json({ ok: true, changed, selected: ids.length });
+});
+
 checkinAdmin.patch('/guests/:id', async (c) => {
   const b: any = await c.req.json().catch(() => ({}));
   const id = c.req.param('id');

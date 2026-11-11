@@ -281,6 +281,12 @@ h3.sh{margin:18px 0 8px;font-size:16px}
 .ck-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .ck-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0}
 .ck-filters .sp{flex:1}
+.ck-bulk{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px;padding:10px 14px;background:var(--soft);border:1px solid var(--line);border-radius:var(--r-s)}
+.ck-bulk[hidden]{display:none}
+.ck-bulk label{display:inline-flex;align-items:center;gap:8px;margin:0}
+.ck-cb{width:34px;text-align:center}
+.ck-cb input{width:16px;height:16px;margin:0;cursor:pointer}
+tr.sel td{background:var(--soft)}
 .ck-search{position:relative;flex:1 1 260px;max-width:380px}
 .ck-search input{width:100%;padding-left:34px}
 .ck-search .ic{position:absolute;left:11px;top:50%;margin-top:-8px;color:var(--mut);pointer-events:none}

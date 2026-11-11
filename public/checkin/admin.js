@@ -47,8 +47,16 @@
       '<div class="ck-search">' + ico('search') + '<input type="text" id="admin-search-input" aria-label="Search guests" placeholder="Search name, email, phone, code..." autocomplete="off"></div>' +
       '<span class="sp"></span><span id="admin-count" class="mut small"></span>' +
     '</div>' +
+    '<div id="admin-bulk" class="ck-bulk" hidden>' +
+      '<b id="admin-bulk-count"></b>' +
+      '<label class="small">Set status to <select id="admin-bulk-status" aria-label="New status for selected people">' +
+        '<option value="approved">Approved / Safe</option><option value="conditional">Conditional</option><option value="rejected">Flagged / Denied</option><option value="pending_review">Pending review</option>' +
+      '</select></label>' +
+      '<button type="button" class="b p sm" data-act="bulk-apply">Apply</button>' +
+      '<button type="button" class="b sm" data-act="bulk-clear">Clear selection</button>' +
+    '</div>' +
     '<div id="admin-panel-attendees" class="card"><table>' +
-      '<thead><tr><th>Code</th><th>Guest</th><th>Relationship / group</th><th>Contact</th><th>ID photos</th><th>Screening</th><th>Status</th><th></th></tr></thead>' +
+      '<thead><tr><th class="ck-cb"><input type="checkbox" id="admin-sel-all" aria-label="Select all people shown"></th><th>Code</th><th>Guest</th><th>Relationship / group</th><th>Contact</th><th>ID photos</th><th>Screening</th><th>Status</th><th></th></tr></thead>' +
       '<tbody id="admin-table-body"></tbody></table></div>' +
     '<div id="admin-panel-movements" hidden>' +
       '<div class="ck-filters">' +
@@ -168,7 +176,7 @@
   function isModalOpen() { return !$('modal-guest-details').hidden; }
   function editing() {
     var a = document.activeElement;
-    if (!a || !a.matches || !a.matches('select, input, textarea')) return false;
+    if (!a || !a.matches || !a.matches('select, input:not([type=checkbox]), textarea')) return false;
     return !!(a.closest('#admin-table-body') || a.closest('#admin-panel-links') || a.closest('#admin-movements-table-body'));
   }
   function keepScroll(fn) {
@@ -200,7 +208,8 @@
           : r.has_front ? '<span class="tag w">' + ico('alert') + ' Front only</span>'
           : r.has_back ? '<span class="tag w">' + ico('alert') + ' Back only</span>'
           : '<span class="tag r">' + ico('alert') + ' Missing</span>';
-        return '<tr>' +
+        return '<tr' + (state.sel[r.id] ? ' class="sel"' : '') + '>' +
+          '<td class="ck-cb"><input type="checkbox" data-chg="sel" data-id="' + esc(r.id) + '"' + (state.sel[r.id] ? ' checked' : '') + ' aria-label="Select ' + esc(r.first_name + ' ' + r.last_name) + '"></td>' +
           '<td><span class="ck-tok">#' + esc(r.token || 'N/A') + '</span></td>' +
           '<td><b>' + esc(r.first_name) + ' ' + esc(r.last_name) + '</b>' + (!r.is_primary ? ' <span class="tag">Family</span>' : '') + (r.notes_count ? ' <span class="tag" title="Notes">' + esc(r.notes_count) + ' note' + (+r.notes_count === 1 ? '' : 's') + '</span>' : '') + conn + '</td>' +
           '<td class="small mut">' + esc(r.family_rel || (r.is_primary ? 'Primary contact' : 'Relative')) + '</td>' +
@@ -211,8 +220,48 @@
           '<td><select class="ck-st" data-chg="status" data-st="' + esc(r.status) + '" data-id="' + esc(r.id) + '" aria-label="Status">' +
           STATUS_OPTS.map(function (o) { return '<option value="' + o[0] + '"' + (r.status === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></td>' +
           '<td style="text-align:right"><button type="button" class="b sm" data-act="inspect" data-id="' + esc(r.id) + '">Inspect</button></td></tr>';
-      }).join('') || '<tr><td colspan="8" class="ck-empty">No guests match.</td></tr>';
+      }).join('') || '<tr><td colspan="9" class="ck-empty">No guests match.</td></tr>';
     });
+    renderBulk(rows);
+  }
+
+  /* ---------- bulk status ---------- */
+  function selectedIds() {
+    // Drop ticks for people who no longer exist (deleted elsewhere).
+    var live = {}; state.rows.forEach(function (r) { live[r.id] = 1; });
+    return Object.keys(state.sel).filter(function (id) { return live[id]; });
+  }
+  function renderBulk(rows) {
+    var ids = selectedIds(), all = $('admin-sel-all');
+    setHidden($('admin-bulk'), !ids.length);
+    $('admin-bulk-count').textContent = ids.length + ' selected';
+    var shown = (rows || filteredRows()).filter(function (r) { return state.sel[r.id]; }).length;
+    var total = (rows || filteredRows()).length;
+    all.checked = total > 0 && shown === total;
+    all.indeterminate = shown > 0 && shown < total;
+  }
+  function toggleSel(cb) {
+    var id = cb.getAttribute('data-id');
+    if (cb.checked) state.sel[id] = 1; else delete state.sel[id];
+    var tr = cb.closest('tr'); if (tr) tr.classList.toggle('sel', cb.checked);
+    renderBulk();
+  }
+  function toggleAll(cb) {
+    filteredRows().forEach(function (r) { if (cb.checked) state.sel[r.id] = 1; else delete state.sel[r.id]; });
+    renderAttendees();
+  }
+  async function bulkApply(btn) {
+    var ids = selectedIds(), sel = $('admin-bulk-status'), label = sel.options[sel.selectedIndex].text;
+    if (!ids.length) return;
+    if (!confirm('Set ' + ids.length + ' ' + (ids.length === 1 ? 'person' : 'people') + ' to "' + label + '"?')) return;
+    btn.disabled = true;
+    try {
+      var j = await api('POST', '/api/checkin/guests/bulk-status', { ids: ids, status: sel.value });
+      state.sel = {};
+      alert(j.changed + ' ' + (j.changed === 1 ? 'person' : 'people') + ' changed to "' + label + '"' + (j.changed < ids.length ? ' (' + (ids.length - j.changed) + ' already had it)' : '') + '.');
+    } catch (e) { if (e.message !== 'Signed out') alert('Could not update: ' + e.message); }
+    btn.disabled = false;
+    await loadAll(true);
   }
 
   async function changeStatus(sel) {
@@ -764,6 +813,8 @@
       case 'refresh': loadAll(true).catch(function () {}); break;
       case 'subtab': switchTab(d.tab); break;
       case 'inspect': openDetails(d.id); break;
+      case 'bulk-apply': bulkApply(b); break;
+      case 'bulk-clear': state.sel = {}; renderAttendees(); break;
       case 'close-modal': closeDetails(); break;
       case 'toggle-voucher': setHidden($('modal-det-vouch-expansion'), !$('modal-det-vouch-expansion').hidden); break;
       case 'delete-guest': deleteGuest(); break;
@@ -799,7 +850,9 @@
   }
   function onChange(e) {
     var t = e.target;
-    if (t.getAttribute && t.getAttribute('data-chg') === 'status') changeStatus(t);
+    if (t.getAttribute && t.getAttribute('data-chg') === 'sel') toggleSel(t);
+    else if (t.id === 'admin-sel-all') toggleAll(t);
+    else if (t.getAttribute && t.getAttribute('data-chg') === 'status') changeStatus(t);
     else if (t.getAttribute && t.getAttribute('data-chg') === 'screen') changeScreening(t);
     else if (t.id === 'admin-filter-status' || t.id === 'admin-filter-screen' || t.id === 'admin-filter-form') renderAttendees();
     else if (t.getAttribute && t.getAttribute('data-lay')) { state.layoutTouched = true; layChange(t); }
@@ -818,7 +871,7 @@
   function mount(el) {
     if (root) unmount();
     root = el;
-    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null };
+    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null, sel: {} };
     sig = { rows: '', movements: '', links: '' };
     detailId = null; detailSeq = 0; polling = false;
     root.innerHTML = TEMPLATE;
@@ -837,7 +890,7 @@
     loadFields();
     loadEvents();
     loadAll(true).catch(function (e) {
-      if (e.message !== 'Signed out' && $('admin-table-body')) $('admin-table-body').innerHTML = '<tr><td colspan="8" class="ck-empty bad-t">' + esc(e.message) + '</td></tr>';
+      if (e.message !== 'Signed out' && $('admin-table-body')) $('admin-table-body').innerHTML = '<tr><td colspan="9" class="ck-empty bad-t">' + esc(e.message) + '</td></tr>';
     });
   }
   function unmount() {

@@ -6188,8 +6188,166 @@ function viewReports() {
     ${out.join('') || '<div class="card pad"><p class="mut" style="margin:0">No reports are available to you.</p></div>'}`;
 }
 
+/* ---- Protectors -> Sweeps & incidents ---- */
+// 'protect': answer sweeps sent to me and report minor incidents. 'protect_admin': start sweeps, see every result and incident.
+const prState = () => ui.pr || (ui.pr = { me: null, adm: null, err: '', view: hasPage('protect_admin') ? 'admin' : 'mine', open: {}, pick: null, at: 0 });
+async function loadPr() {
+  const P = prState();
+  P.at = Date.now();
+  try {
+    const [m, a] = await Promise.all([api('GET', '/api/protect'), hasPage('protect_admin') ? api('GET', '/api/protect/admin') : null]);
+    P.me = m; P.adm = a; P.err = '';
+  } catch (e) { P.err = e.message; }
+  if (ui.tab === 'protect') prRender();
+}
+// Re-render without losing what someone is typing: skip while a field in the page has focus or holds unsent text.
+function prRender() {
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('.prpage') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+  if ([...document.querySelectorAll('.prpage textarea, .prpage input[type=text]')].some(x => x.value.trim())) return;
+  render();
+}
+setInterval(() => { const P = ui.pr; if (P && ui.tab === 'protect' && !document.hidden && !document.querySelector('.overlay') && Date.now() - P.at > 25000) loadPr(); }, 30000);
+const prWhen = s => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
+const prLocalNow = () => { const d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+const prEvOpts = (evs, sel, none) => (none ? `<option value="">${esc(none)}</option>` : '<option value="">Choose an event</option>') + (evs || []).map(e => `<option value="${esc(e.id)}" ${e.id === sel ? 'selected' : ''}>${esc(e.name)} (${esc(prWhen(e.starts_at))})</option>`).join('');
+const prResult = t => t.status !== 'done' ? '<span class="tag w">Pending</span>' : t.found ? '<span class="tag r">Found something</span>' : '<span class="tag g">All clear</span>';
+const prPara = s => esc(s).replace(/\n/g, '<br>');
+
+function prMineHtml() {
+  const P = prState(), M = P.me;
+  const pending = M.sweeps.filter(s => s.status === 'pending'), done = M.sweeps.filter(s => s.status !== 'pending');
+  const form = s => `<form data-pform="report" data-id="${s.id}" style="margin-top:10px">
+      <div class="seg2" style="flex-wrap:wrap;gap:14px;margin-bottom:8px"><label><input type="radio" name="pf_${s.id}" value="0" ${s.status === 'done' && !s.found ? 'checked' : ''}> All clear, nothing found</label><label><input type="radio" name="pf_${s.id}" value="1" ${s.found ? 'checked' : ''}> Found something</label></div>
+      <textarea name="notes" rows="2" style="width:100%" placeholder="What did you find, and where? (needed if you found something)">${esc(s.notes || '')}</textarea>
+      <div class="bar" style="margin-top:8px"><button class="b p">${s.status === 'done' ? 'Update report' : 'Sweep done: report back'}</button></div></form>`;
+  const card = s => `<div class="card pad" style="margin-bottom:10px${s.status === 'pending' ? ';border-left:4px solid var(--warn, #d97706)' : ''}">
+      <div class="bar" style="margin-bottom:4px"><b style="flex:1 1 auto">Sweep: ${esc(s.area)}</b>${prResult(s)}${s.closed_at ? '<span class="tag">Closed</span>' : ''}</div>
+      <div class="small mut">${esc(s.event_name || 'Event')} · sent ${esc(prWhen(s.created_at))}${s.created_by_name ? ` by ${esc(s.created_by_name)}` : ''}</div>
+      ${s.instructions ? `<p style="margin:8px 0 0">${prPara(s.instructions)}</p>` : ''}
+      ${s.status === 'done' ? `<p class="small" style="margin:8px 0 0">Reported ${esc(prWhen(s.reported_at))}${s.notes ? `: ${prPara(s.notes)}` : ''}</p>` : ''}
+      ${s.closed_at ? '' : s.status === 'pending' || P.open[s.id] ? form(s) : `<button class="b sm" data-pact="edit" data-id="${s.id}" style="margin-top:8px">Change my report</button>`}</div>`;
+  const inc = M.incidents.map(i => `<tr><td>${esc(prWhen(i.occurred_at))}</td><td>${esc(i.event_name || '-')}</td><td>${esc(i.location)}</td><td>${prPara(i.description)}</td><td>${i.follow_up ? '<span class="tag w">Follow-up asked</span> ' : ''}${i.reviewed_at ? '<span class="tag g">Reviewed</span>' : '<span class="tag">Sent</span>'}</td></tr>`).join('');
+  return `<h3 style="margin:18px 0 8px">Sweeps for you ${pending.length ? `<span class="tag w">${pending.length} to do</span>` : ''}</h3>
+    ${pending.map(card).join('') || '<div class="card pad" style="margin-bottom:10px"><p class="mut" style="margin:0">No sweeps waiting for you. When an admin starts a sweep for your event, it appears here.</p></div>'}
+    ${done.length ? `<details style="margin-bottom:10px"><summary class="small" style="cursor:pointer">Sweeps you reported (${done.length})</summary><div style="margin-top:8px">${done.map(card).join('')}</div></details>` : ''}
+    ${M.can_report ? `<h3 style="margin:18px 0 8px">Report a minor incident</h3>
+    <form class="card pad" data-pform="incident"><div class="grid2">
+      <label>Event<select name="event_id">${prEvOpts(M.events, M.events.length === 1 ? M.events[0].id : '', 'No event / not listed')}</select></label>
+      <label>When it happened<input type="datetime-local" name="occurred_at" value="${prLocalNow()}" max="${prLocalNow()}"></label>
+      <label class="full">Where<input type="text" name="location" maxlength="200" placeholder="e.g. Main entrance, car park row C"></label>
+      <label class="full">What happened<textarea name="description" rows="3" maxlength="6000" required></textarea></label>
+      <label class="full">Action taken (optional)<textarea name="action_taken" rows="2" maxlength="4000"></textarea></label>
+      <label class="full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="follow_up"> Someone needs to follow this up</label></div>
+      <div class="bar" style="margin-top:10px"><button class="b p">Send report</button><span class="small mut">For anything serious, call it in on the radio or phone first.</span></div></form>
+    ${inc ? `<h3 style="margin:18px 0 8px">Your incident reports</h3><div class="card" style="overflow:auto"><table><thead><tr><th>When</th><th>Event</th><th>Where</th><th>What happened</th><th>Status</th></tr></thead><tbody>${inc}</tbody></table></div>` : ''}` : ''}`;
+}
+
+function prAdminHtml() {
+  const P = prState(), A = P.adm;
+  const pick = P.pick;
+  const who = !pick || !pick.event ? '' : pick.loading ? '<p class="small mut">Loading protectors...</p>' : pick.err ? errHtml(pick.err)
+    : !pick.list.length ? '<p class="small" style="color:var(--bad)">No protectors are rostered on this event. Roster people with the Protector role on it first (Events).</p>'
+    : `<div class="full fld">Send to<div class="seg2" style="flex-wrap:wrap;gap:14px;margin-top:4px"><label style="flex-direction:row;gap:6px;align-items:center"><input type="radio" name="tgt" value="all" data-pchg="tgt" ${pick.mode !== 'some' ? 'checked' : ''}> All ${pick.list.length} protector${pick.list.length === 1 ? '' : 's'} on this event</label><label style="flex-direction:row;gap:6px;align-items:center"><input type="radio" name="tgt" value="some" data-pchg="tgt" ${pick.mode === 'some' ? 'checked' : ''}> Choose protectors</label></div>
+      ${pick.mode === 'some' ? `<div class="checks" style="margin-top:6px">${pick.list.map(p => `<label><input type="checkbox" class="prpick" value="${esc(p.id)}"> ${esc(p.name)}</label>`).join('')}</div>` : ''}</div>`;
+  const sweep = s => {
+    const done = s.targets.filter(t => t.status === 'done').length, found = s.targets.filter(t => t.found).length;
+    return `<div class="card pad" style="margin-bottom:10px"><div class="bar" style="margin-bottom:4px"><b style="flex:1 1 auto">${esc(s.area)}</b>
+        <span class="tag ${done === s.targets.length ? 'g' : 'w'}">${done} of ${s.targets.length} done</span>${found ? `<span class="tag r">${found} found something</span>` : ''}${s.closed_at ? '<span class="tag">Closed</span>' : ''}</div>
+      <div class="small mut">${esc(s.event_name || 'Event')} · started ${esc(prWhen(s.created_at))}${s.created_by_name ? ` by ${esc(s.created_by_name)}` : ''}</div>
+      ${s.instructions ? `<p class="small" style="margin:6px 0 0">${prPara(s.instructions)}</p>` : ''}
+      <table style="margin-top:8px"><thead><tr><th>Protector</th><th>Result</th><th>Notes</th><th>Reported</th></tr></thead><tbody>${s.targets.map(t => `<tr><td>${esc(t.name)}</td><td>${prResult(t)}</td><td>${prPara(t.notes)}</td><td>${t.reported_at ? esc(prWhen(t.reported_at)) : '-'}</td></tr>`).join('')}</tbody></table>
+      <div class="acts" style="margin-top:8px">${s.closed_at ? `<button class="b sm" data-pact="reopen" data-id="${s.id}">Reopen</button>` : `<button class="b sm" data-pact="close" data-id="${s.id}">Close sweep</button>`}<button class="b sm d" data-pact="del" data-id="${s.id}">Delete</button></div></div>`;
+  };
+  const open = A.sweeps.filter(s => !s.closed_at), closed = A.sweeps.filter(s => s.closed_at);
+  const unrev = A.incidents.filter(i => !i.reviewed_at).length;
+  const inc = A.incidents.map(i => `<tr><td>${esc(prWhen(i.occurred_at))}</td><td>${esc(i.event_name || '-')}</td><td>${esc(i.reporter_name)}</td><td>${esc(i.location)}</td><td>${prPara(i.description)}${i.action_taken ? `<div class="small mut" style="margin-top:4px">Action: ${prPara(i.action_taken)}</div>` : ''}</td>
+      <td>${i.follow_up ? '<span class="tag w">Follow up</span> ' : ''}${i.reviewed_at ? `<span class="tag g" title="${esc(prWhen(i.reviewed_at))}">Reviewed${i.reviewed_by ? ' by ' + esc(i.reviewed_by) : ''}</span> <button class="b sm" data-pact="unrev" data-id="${i.id}">Undo</button>` : `<button class="b sm p" data-pact="rev" data-id="${i.id}">Mark reviewed</button>`}</td></tr>`).join('');
+  return `<h3 style="margin:18px 0 8px">Start a sweep</h3>
+    <form class="card pad" data-pform="sweep"><div class="grid2">
+      <label class="full">Event<select name="event_id" data-pchg="ev">${prEvOpts(A.events, pick && pick.event)}</select></label>
+      <label class="full">Area to sweep<input type="text" name="area" maxlength="200" placeholder="e.g. Main hall and toilets" required></label>
+      <label class="full">Instructions (optional)<textarea name="instructions" rows="2" maxlength="4000" placeholder="What to look for, when to report back"></textarea></label>
+      ${who}</div>
+      <div class="bar" style="margin-top:10px"><button class="b p" ${pick && pick.list && pick.list.length ? '' : 'disabled'}>Start sweep</button></div></form>
+    <h3 style="margin:18px 0 8px">Open sweeps</h3>${open.map(sweep).join('') || '<p class="mut">No open sweeps.</p>'}
+    ${closed.length ? `<details style="margin-bottom:10px"><summary class="small" style="cursor:pointer">Closed sweeps (${closed.length})</summary><div style="margin-top:8px">${closed.map(sweep).join('')}</div></details>` : ''}
+    <h3 style="margin:18px 0 8px">Minor incident reports ${unrev ? `<span class="tag w">${unrev} not reviewed</span>` : ''}</h3>
+    ${inc ? `<div class="card" style="overflow:auto"><table><thead><tr><th>When</th><th>Event</th><th>Reported by</th><th>Where</th><th>What happened</th><th></th></tr></thead><tbody>${inc}</tbody></table></div>` : '<p class="mut">No incident reports yet.</p>'}`;
+}
+
+function viewProtect() {
+  const P = prState();
+  if (!P.me && !P.err) { if (!P.at) loadPr(); return loadingHtml('Sweeps & incidents'); }
+  if (P.err && !P.me) return '<h2>Sweeps & incidents</h2>' + errHtml(P.err);
+  const adm = !!P.adm;
+  const pend = P.me.sweeps.filter(s => s.status === 'pending').length;
+  const tabs = adm ? `<div class="seg" style="margin-bottom:4px"><button class="${P.view === 'admin' ? 'on' : ''}" data-pact="view" data-v="admin">Run sweeps</button><button class="${P.view !== 'admin' ? 'on' : ''}" data-pact="view" data-v="mine">My sweeps${pend ? ` (${pend})` : ''}</button></div>` : '';
+  return `<div class="prpage"><div class="bar"><h2 style="margin:0;flex:1 1 auto">Sweeps & incidents</h2><button class="b sm" data-pact="refresh">Refresh</button></div>${tabs}${adm && P.view === 'admin' ? prAdminHtml() : prMineHtml()}</div>`;
+}
+
+async function prLoadPick(ev) {
+  const P = prState();
+  P.pick = ev ? { event: ev, loading: true, list: null, mode: 'all' } : null;
+  render();
+  if (!ev) return;
+  try { const r = await api('GET', '/api/protect/admin/protectors?event_id=' + encodeURIComponent(ev)); if (P.pick && P.pick.event === ev) Object.assign(P.pick, { loading: false, list: r.protectors }); }
+  catch (e) { if (P.pick && P.pick.event === ev) Object.assign(P.pick, { loading: false, err: e.message }); }
+  if (ui.tab === 'protect') render();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pact]'); if (!b) return;
+  const d = b.dataset, P = prState(), id = encodeURIComponent(d.id || '');
+  const go = (p, body, msg) => api('POST', p, body).then(() => { toast(msg); return loadPr(); }).catch(err => alert(err.message));
+  switch (d.pact) {
+    case 'view': P.view = d.v; render(); break;
+    case 'refresh': loadPr(); break;
+    case 'edit': P.open[d.id] = true; render(); break;
+    case 'close': go(`/api/protect/sweeps/${id}/close`, {}, 'Sweep closed'); break;
+    case 'reopen': go(`/api/protect/sweeps/${id}/close`, { reopen: true }, 'Sweep reopened'); break;
+    case 'rev': go(`/api/protect/incidents/${id}/review`, {}, 'Marked reviewed'); break;
+    case 'unrev': go(`/api/protect/incidents/${id}/review`, { undo: true }, 'Marked not reviewed'); break;
+    case 'del': if (confirm('Delete this sweep and every report on it?')) api('DELETE', `/api/protect/sweeps/${id}`).then(() => { toast('Sweep deleted'); loadPr(); }).catch(err => alert(err.message)); break;
+  }
+});
+document.addEventListener('change', e => {
+  const t = e.target.closest('[data-pchg]'); if (!t) return;
+  const P = prState();
+  if (t.dataset.pchg === 'ev') prLoadPick(t.value);
+  else if (t.dataset.pchg === 'tgt' && P.pick) {
+    // Keep what was typed in the form across the re-render.
+    const f = t.closest('form'), keep = { area: f.area.value, instructions: f.instructions.value };
+    P.pick.mode = t.value; render();
+    const nf = document.querySelector('form[data-pform=sweep]'); if (nf) { nf.area.value = keep.area; nf.instructions.value = keep.instructions; }
+  }
+});
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('form[data-pform]'); if (!f) return;
+  e.preventDefault();
+  const P = prState(), btn = f.querySelector('button.p'); if (btn) btn.disabled = true;
+  try {
+    if (f.dataset.pform === 'report') {
+      const v = f.querySelector(`input[name=pf_${f.dataset.id}]:checked`);
+      if (!v) throw new Error('Choose "All clear" or "Found something".');
+      await api('POST', `/api/protect/sweeps/${encodeURIComponent(f.dataset.id)}/report`, { found: v.value === '1', notes: f.notes.value });
+      delete P.open[f.dataset.id]; f.notes.value = ''; toast('Report sent');
+    } else if (f.dataset.pform === 'incident') {
+      const when = f.occurred_at.value ? new Date(f.occurred_at.value).toISOString() : undefined;
+      await api('POST', '/api/protect/incidents', { event_id: f.event_id.value, occurred_at: when, location: f.elements.location.value, description: f.description.value, action_taken: f.action_taken.value, follow_up: f.follow_up.checked });
+      f.reset(); f.querySelectorAll('textarea, input[type=text]').forEach(x => { x.value = ''; }); toast('Incident report sent');
+    } else if (f.dataset.pform === 'sweep') {
+      const pick = P.pick, ids = pick && pick.mode === 'some' ? [...f.querySelectorAll('.prpick:checked')].map(x => x.value) : [];
+      if (pick && pick.mode === 'some' && !ids.length) throw new Error('Tick at least one protector.');
+      const r = await api('POST', '/api/protect/sweeps', { event_id: f.event_id.value, area: f.area.value, instructions: f.instructions.value, user_ids: ids });
+      f.area.value = ''; f.instructions.value = ''; toast(`Sweep sent to ${r.sent_to} protector${r.sent_to === 1 ? '' : 's'}`);
+    }
+    if (document.activeElement) document.activeElement.blur();
+    await loadPr();
+  } catch (err) { alert(err.message); } finally { if (btn && btn.isConnected) btn.disabled = false; }
+});
+
 /* ---- navigation: grouped menus, URLs, sign-in-as banner ---- */
-const TAB_PATH = { events: '/events', gate: '/gate', checkin: '/checkin', training: '/training', profile: '/profile', people: '/people', roles: '/roles', reports: '/reports', hours: '/hours', reviews: '/reviews', training_admin: '/training/manage', settings: '/settings' };
+const TAB_PATH = { events: '/events', gate: '/gate', protect: '/sweeps', checkin: '/checkin', training: '/training', profile: '/profile', people: '/people', roles: '/roles', reports: '/reports', hours: '/hours', reviews: '/reviews', training_admin: '/training/manage', settings: '/settings' };
 const pathFor = k => TAB_PATH[tabAlias(k)] || '/';
 const PATH_TAB = Object.assign(Object.fromEntries(Object.entries(TAB_PATH).map(([k, p]) => [p, k])), { '/me': 'profile', '/volunteers': 'people', '/logins': 'people' });
 const tabFromPath = () => { const k = PATH_TAB[location.pathname.replace(/\/+$/, '') || '/']; return k && allowedTab(k) ? k : null; };
@@ -6215,7 +6373,7 @@ const NAV = [
   // Events stands on its own: anyone with the Events page sees every event read only; Events (edit) can create and change them.
   { id: 'events', items: ['events'] },
   { id: 'ra', label: 'R&A', icon: 'checkin', keep: true, items: ['checkin'] },
-  { id: 'prot', label: 'Protectors', icon: 'gate', keep: true, items: ['gate'] },
+  { id: 'prot', label: 'Protectors', icon: 'gate', keep: true, items: ['gate', 'protect'] },
   { id: 'me', label: 'Me', items: ['profile', 'training'] },
   { id: 'admin', label: 'Admin', icon: 'admin', keep: true, items: ['people', 'roles', 'reports', 'hours', 'reviews', 'training_admin', 'settings'] },
 ];
@@ -6400,13 +6558,14 @@ const TAB_ICONS = {
   checkin: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>',
   events: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
   gate: '<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
+  protect: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v3l2 2"/>',
   settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
-const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['people', 'People'], ['roles', 'Access roles'], ['fac', 'Facilities'], ['map', 'Map'], ['reports', 'Reports'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['events', 'Events'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
+const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['people', 'People'], ['roles', 'Access roles'], ['fac', 'Facilities'], ['map', 'Map'], ['reports', 'Reports'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['events', 'Events'], ['gate', 'Gate'], ['protect', 'Sweeps & incidents'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
 const TAB_LABEL = Object.fromEntries(TABS);
 // Screens made of several permission pages: People = Volunteers ('staff') and/or Logins ('users');
 // Reports = any page whose data a report shows. The old Volunteers and Logins tabs open People.
-const COMBINED = { people: ['staff', 'users'], reports: ['hours', 'reviews', 'events_edit', 'checkin'] };
+const COMBINED = { protect: ['protect', 'protect_admin'], people: ['staff', 'users'], reports: ['hours', 'reviews', 'events_edit', 'checkin'] };
 const tabAlias = k => (k === 'staff' || k === 'users' ? 'people' : k);
 const hasPage = k => !!me && (me.pages || []).includes(k);
 const allowedTab = k => { k = tabAlias(k); return !!me && (COMBINED[k] ? COMBINED[k].some(hasPage) : hasPage(k) || (k === 'events' && (hasPage('gate') || hasPage('events_edit')))); };
@@ -6420,7 +6579,7 @@ function render() {
   if (me && !me.pages.length) { ckUnmount(); $('#nav').innerHTML = ''; paintDrawer(); $('#view').innerHTML = '<div class="note"><b>No pages yet.</b> You do not have access to any pages. Ask an administrator to give you access.</div>'; return; }
   $('#nav').innerHTML = navHtml();
   paintDrawer();
-  const v = { roster: viewRoster, oneoff: viewOneOff, people: viewPeople, roles: viewRoles, reports: viewReports, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '', events: () => '' }[ui.tab];
+  const v = { roster: viewRoster, oneoff: viewOneOff, people: viewPeople, roles: viewRoles, reports: viewReports, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, protect: viewProtect, checkin: () => '', gate: () => '', events: () => '' }[ui.tab];
   $('#view').innerHTML = connectBanner() + v();
   syncCk();
   const mn = document.querySelector('main'); if (mn) mn.classList.toggle('wide', ui.tab === 'roster');

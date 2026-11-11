@@ -5,6 +5,7 @@ import { isSuper, pagesFor } from '../src/pages';
 import { admin } from '../src/admin';
 import { training, trainingAdmin } from '../src/training';
 import { reports } from '../src/reports';
+import { protect } from '../src/protect';
 import type { AppEnv, AuthUser, Env } from '../src/types';
 import { str } from '../src/util';
 
@@ -55,6 +56,8 @@ export function buildApp(env: Env) {
   for (const p of ['/api/training-admin', '/api/training-admin/*']) app.use(p, async (c, next) => (c.get('user').role === 'admin' ? next() : c.json({ error: 'Forbidden' }, 403)), page('training_admin'));
   app.route('/api/training-admin', trainingAdmin);
   app.route('/api/reports', reports);
+  for (const p of ['/api/protect', '/api/protect/*']) app.use(p, async (c, next) => (c.get('pages').has('protect') || c.get('pages').has('protect_admin') ? next() : c.json({ error: 'You do not have access to this page.' }, 403)));
+  app.route('/api/protect', protect);
 
   return async (method: string, path: string, user: string | null, opts: { body?: unknown; eventId?: string; form?: FormData } = {}) => {
     const headers: Record<string, string> = opts.form ? {} : { 'content-type': 'application/json' };
@@ -67,7 +70,7 @@ export function buildApp(env: Env) {
   };
 }
 
-const TABLES = ['training_completions', 'training_modules', 'gate_logs', 'user_roles', 'time_clock', 'event_items', 'event_roles', 'events', 'audit_log', 'page_access', 'staff', 'account', '"user"'];
+const TABLES = ['sweep_targets', 'sweeps', 'incidents', 'training_completions', 'training_modules', 'gate_logs', 'user_roles', 'time_clock', 'event_items', 'event_roles', 'events', 'audit_log', 'page_access', 'staff', 'account', '"user"'];
 
 /** Wipe the tables these tests touch and seed a small cast of logins. */
 export async function reset(env: Env) {

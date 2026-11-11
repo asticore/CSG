@@ -36,7 +36,7 @@ describe('issuing logins', () => {
     expect(await staffLogin('s1')).toBe(u.id);
     // 'users' is admin-only, so a volunteer cannot be given it
     expect(await directPages(u.id)).toEqual(['events', 'roster']);
-    expect([...(await pagesFor(env, await asUser(u.id)))].sort()).toEqual(['events', 'gate', 'roster']);
+    expect([...(await pagesFor(env, await asUser(u.id)))].sort()).toEqual(['events', 'gate', 'roster', 'training']);
   });
 
   it('refuses to link a profile that already has a login', async () => {
@@ -94,11 +94,12 @@ describe('changing roles', () => {
 
 describe('per-login page access', () => {
   it('owner sets exactly which extra pages a login gets', async () => {
-    let r = await call('PUT', '/api/admin/access/admin', 'owner', { body: { pages: ['settings', 'training_admin', 'nope'] } });
+    // training_admin cannot be handed out: only super admins create training
+    let r = await call('PUT', '/api/admin/access/admin', 'owner', { body: { pages: ['settings', 'users', 'training_admin', 'nope'] } });
     expect(r.status).toBe(200);
-    expect(await directPages('admin')).toEqual(['settings', 'training_admin']);
+    expect(await directPages('admin')).toEqual(['settings', 'users']);
     r = await call('GET', '/api/admin/access?user=admin', 'owner');
-    expect(r.json.direct.sort()).toEqual(['settings', 'training_admin']);
+    expect(r.json.direct.sort()).toEqual(['settings', 'users']);
     expect(r.json.pages.some((p: any) => p.key === 'roles' && p.perm)).toBe(true);
     // replacing the list removes pages that are no longer ticked
     await call('PUT', '/api/admin/access/admin', 'owner', { body: { pages: ['settings'] } });

@@ -5,15 +5,20 @@ import { STARTER_MODULES } from './training-starter';
 import { ROLES } from './events';
 import type { Env } from './types';
 import { fallbackRole } from './pages';
+import { imageType } from './branding';
+import { csgRoleList } from './people';
 
 type Q = { q: string; options: string[]; answer: number };
-type Mod = { id: string; title: string; body: string; video_url: string | null; quiz: string; sort: number; active: number; updated_at: string; audience?: string };
+type Mod = { id: string; title: string; body: string; video_url: string | null; quiz: string; sort: number; active: number; updated_at: string; audience?: string; media?: string };
+/** Pictures (uploaded to R2 under training/) and video links shown with a module, in order. */
+export type Media = { kind: 'image'; key: string; caption: string } | { kind: 'video'; url: string; caption: string };
 
 /**
  * Who a module is for. [] = everyone. Otherwise anyone matching at least one target:
- * role:admin | role:user (login type), arole:<access role id>, type:Volunteer | type:Casual (profile type), tag:<tag> (profile tag), event:<role> (event role).
+ * org:<CSG role type> (e.g. org:Duty officer), role:admin | role:user (login type), arole:<access role id>,
+ * type:Volunteer | type:Casual (profile type), tag:<tag> (profile tag), event:<role> (event role).
  */
-const TARGET = /^(role|arole|type|tag|event):[^\s].{0,59}$/;
+const TARGET = /^(org|role|arole|type|tag|event):[^\s].{0,59}$/;
 export function cleanAudience(v: unknown): string[] {
   if (v == null || v === '') return [];
   if (!Array.isArray(v) || v.length > 40) throw new Error('Choose up to 40 groups.');
@@ -48,6 +53,7 @@ export async function targetsFor(env: Env, people: Person[]): Promise<Map<string
     let d: any = {}; try { d = JSON.parse(s.data) || {}; } catch {}
     t.add(`type:${String(d.type || 'Volunteer').toLowerCase()}`);
     for (const g of Array.isArray(d.tags) ? d.tags : []) if (typeof g === 'string' && g.trim()) t.add(`tag:${g.trim().toLowerCase()}`);
+    for (const g of Array.isArray(d.csgRoles) ? d.csgRoles : []) if (typeof g === 'string' && g.trim()) t.add(`org:${g.trim().toLowerCase()}`);
   }
   for (const r of roles.results) out.get(r.user_id)?.add(`event:${r.role.toLowerCase()}`);
   return out;
@@ -63,6 +69,26 @@ function cleanQuiz(v: unknown): Q[] {
   });
 }
 const cleanUrl = (v: unknown) => { const u = str(v, 500); return /^https:\/\/[^\s"'<>]+$/.test(u) ? u : ''; };
+const IMG_KEY = /^training\/[a-f0-9]{24}\.(png|jpg|webp)$/;
+export function cleanMedia(v: unknown): Media[] {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.length > 30) throw new Error('Up to 30 pictures and videos per module.');
+  return v.map((x: any): Media => {
+    const caption = str(x?.caption, 200);
+    if (x?.kind === 'image') { if (!IMG_KEY.test(String(x.key))) throw new Error('Unknown picture.'); return { kind: 'image', key: String(x.key), caption }; }
+    if (x?.kind === 'video') { const url = cleanUrl(x.url); if (!url) throw new Error('Each video link must start with https://'); return { kind: 'video', url, caption }; }
+    throw new Error('Unknown media item.');
+  });
+}
+export const mediaOf = (m: { media?: string | null; video_url?: string | null }): Media[] => {
+  let a: Media[] = [];
+  try { const j = JSON.parse(m.media || '[]'); if (Array.isArray(j)) a = j; } catch {}
+  // Modules saved before pictures existed had one video link.
+  if (m.video_url && !a.some((x) => x.kind === 'video' && x.url === m.video_url)) a = [{ kind: 'video', url: m.video_url, caption: '' }, ...a];
+  return a;
+};
+const imageKeys = (a: Media[]) => a.flatMap((x) => (x.kind === 'image' ? [x.key] : []));
+const IMG_MAX = 5 * 1024 * 1024;
 
 /** Volunteer view ('training' page): modules without the answers, plus what I have completed. */
 export const training = new Hono<AppEnv>();
@@ -72,9 +98,17 @@ training.get('/', async (c) => {
   const mods = (await c.env.DB.prepare('SELECT * FROM training_modules WHERE active = 1 ORDER BY sort, title').all<Mod>()).results.filter((m) => isFor(audienceOf(m), mine));
   const done = (await c.env.DB.prepare('SELECT module_id, completed_at FROM training_completions WHERE user_id = ?').bind(c.get('user').id).all<{ module_id: string; completed_at: string }>()).results;
   return c.json({
-    modules: mods.map((m) => ({ id: m.id, title: m.title, body: m.body, video_url: m.video_url, quiz: (JSON.parse(m.quiz) as Q[]).map(({ q, options }) => ({ q, options })) })),
+    modules: mods.map((m) => ({ id: m.id, title: m.title, body: m.body, media: mediaOf(m), quiz: (JSON.parse(m.quiz) as Q[]).map(({ q, options }) => ({ q, options })) })),
     completed: Object.fromEntries(done.map((d) => [d.module_id, d.completed_at])),
   });
+});
+// Module pictures, for anyone who can see training (the module list itself is already filtered per person).
+training.get('/image/:name', async (c) => {
+  const key = `training/${c.req.param('name')}`;
+  if (!IMG_KEY.test(key)) return c.json({ error: 'Not found' }, 404);
+  const o = await c.env.FILES.get(key);
+  if (!o) return c.json({ error: 'Not found' }, 404);
+  return new Response(o.body, { headers: { 'content-type': o.httpMetadata?.contentType || 'image/jpeg', etag: o.httpEtag, 'cache-control': 'private, max-age=86400' } });
 });
 // Graded on the server; completion is only recorded when every answer is right.
 training.post('/:id/complete', async (c) => {
@@ -94,7 +128,7 @@ training.post('/:id/complete', async (c) => {
 /** Admin ('training_admin' page): full modules with answers, and everyone's progress. */
 export const trainingAdmin = new Hono<AppEnv>();
 trainingAdmin.get('/', async (c) => {
-  const mods = (await c.env.DB.prepare('SELECT * FROM training_modules ORDER BY sort, title').all<Mod>()).results.map((m) => ({ ...m, quiz: JSON.parse(m.quiz), audience: audienceOf(m) }));
+  const mods = (await c.env.DB.prepare('SELECT * FROM training_modules ORDER BY sort, title').all<Mod>()).results.map((m) => ({ ...m, video_url: null, quiz: JSON.parse(m.quiz), audience: audienceOf(m), media: mediaOf(m) }));
   const people = (await c.env.DB.prepare(`SELECT u.id, u.name, u.email, u.role, u.banned, u."superAdmin" AS superAdmin FROM "user" u ORDER BY u.role DESC, u.name`).all<Person & Record<string, unknown>>()).results;
   const done = (await c.env.DB.prepare('SELECT user_id, module_id, completed_at FROM training_completions').all()).results;
   const T = await targetsFor(c.env, people);
@@ -109,20 +143,27 @@ trainingAdmin.get('/', async (c) => {
     modules: mods,
     people: people.map((p) => ({ ...p, targets: [...(T.get(p.id) || [])] })),
     completions: done,
-    groups: { access_roles: (await c.env.DB.prepare('SELECT id, name FROM access_roles ORDER BY sort, name').all()).results, types: [...types], tags: [...tags.values()].sort((a, b) => a.localeCompare(b)), event_roles: [...ROLES] },
+    groups: { csg_roles: await csgRoleList(c.env), access_roles: (await c.env.DB.prepare('SELECT id, name FROM access_roles ORDER BY sort, name').all()).results, types: [...types], tags: [...tags.values()].sort((a, b) => a.localeCompare(b)), event_roles: [...ROLES] },
   });
 });
 trainingAdmin.post('/', async (c) => {
   const b: any = await c.req.json().catch(() => ({}));
   const title = str(b.title, 120);
   if (!title) return c.json({ error: 'Enter a title.' }, 400);
-  let quiz: Q[], aud: string[];
-  try { quiz = cleanQuiz(b.quiz ?? []); aud = cleanAudience(b.audience); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  let quiz: Q[], aud: string[], media: Media[];
+  try { quiz = cleanQuiz(b.quiz ?? []); aud = cleanAudience(b.audience); media = cleanMedia(b.media); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  // Older clients send a single video link.
+  const v = cleanUrl(b.video_url);
+  if (v && !media.some((x) => x.kind === 'video' && x.url === v)) media.unshift({ kind: 'video', url: v, caption: '' });
   const id = b.id && /^[A-Za-z0-9_-]{1,40}$/.test(b.id) ? b.id : crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  const old = await c.env.DB.prepare('SELECT media, video_url FROM training_modules WHERE id = ?').bind(id).first<Mod>();
   await c.env.DB.prepare(
-    `INSERT INTO training_modules (id, title, body, video_url, quiz, sort, active, audience, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-     ON CONFLICT(id) DO UPDATE SET title = excluded.title, body = excluded.body, video_url = excluded.video_url, quiz = excluded.quiz, sort = excluded.sort, active = excluded.active, audience = excluded.audience, updated_at = excluded.updated_at`,
-  ).bind(id, title, str(b.body, 20000), cleanUrl(b.video_url) || null, JSON.stringify(quiz), Number(b.sort) || 0, b.active === false ? 0 : 1, JSON.stringify(aud)).run();
+    `INSERT INTO training_modules (id, title, body, video_url, quiz, sort, active, audience, media, updated_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(id) DO UPDATE SET title = excluded.title, body = excluded.body, video_url = NULL, quiz = excluded.quiz, sort = excluded.sort, active = excluded.active, audience = excluded.audience, media = excluded.media, updated_at = excluded.updated_at`,
+  ).bind(id, title, str(b.body, 20000), JSON.stringify(quiz), Number(b.sort) || 0, b.active === false ? 0 : 1, JSON.stringify(aud), JSON.stringify(media)).run();
+  // Pictures taken out of the module are deleted from storage.
+  const gone = old ? imageKeys(mediaOf(old)).filter((k) => !imageKeys(media).includes(k)) : [];
+  if (gone.length) await c.env.FILES.delete(gone);
   await audit(c.env, actor(c), 'training.save', title, clientIp(c), c.get('user').id);
   return c.json({ id });
 });
@@ -135,8 +176,27 @@ trainingAdmin.post('/starter', async (c) => {
   await audit(c.env, actor(c), 'training.starter', `${added} module(s) added`, clientIp(c), c.get('user').id);
   return c.json({ added });
 });
+// Upload a picture for a module (multipart field "image"; PNG, JPEG or WebP up to 5 MB). Returns the key to put in the module's media.
+trainingAdmin.post('/image', async (c) => {
+  let f: FormData;
+  try { f = await c.req.formData(); } catch { return c.json({ error: 'Invalid form.' }, 400); }
+  const file = f.get('image');
+  if (!(file instanceof File) || !file.size) return c.json({ error: 'Choose a picture.' }, 400);
+  if (file.size > IMG_MAX) return c.json({ error: 'Pictures must be 5 MB or smaller.' }, 400);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const type = imageType(bytes);
+  if (!type) return c.json({ error: 'Use a PNG, JPEG or WebP picture.' }, 400);
+  const rand = [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const key = `training/${rand}.${type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg'}`;
+  await c.env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
+  await audit(c.env, actor(c), 'training.image', `${type} ${bytes.length} bytes`, clientIp(c), c.get('user').id);
+  return c.json({ key });
+});
 trainingAdmin.delete('/:id', async (c) => {
+  const old = await c.env.DB.prepare('SELECT media, video_url FROM training_modules WHERE id = ?').bind(c.req.param('id')).first<Mod>();
   await c.env.DB.prepare('DELETE FROM training_modules WHERE id = ?').bind(c.req.param('id')).run();
+  const keys = old ? imageKeys(mediaOf(old)) : [];
+  if (keys.length) await c.env.FILES.delete(keys);
   await audit(c.env, actor(c), 'training.delete', c.req.param('id'), clientIp(c), c.get('user').id);
   return c.json({ ok: true });
 });

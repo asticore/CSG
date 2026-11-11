@@ -56,12 +56,14 @@ export function buildApp(env: Env) {
   app.route('/api/training-admin', trainingAdmin);
   app.route('/api/reports', reports);
 
-  return async (method: string, path: string, user: string | null, opts: { body?: unknown; eventId?: string } = {}) => {
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
+  return async (method: string, path: string, user: string | null, opts: { body?: unknown; eventId?: string; form?: FormData } = {}) => {
+    const headers: Record<string, string> = opts.form ? {} : { 'content-type': 'application/json' };
     if (user) headers['x-test-user'] = user;
     if (opts.eventId !== undefined) headers['x-event-id'] = opts.eventId;
-    const res = await app.request(path, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) }, env);
-    return { status: res.status, json: (await res.json()) as any };
+    const res = await app.request(path, { method, headers, body: opts.form ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body)) }, env);
+    const text = await res.text();
+    let json: any = null; try { json = JSON.parse(text); } catch { json = { text }; }
+    return { status: res.status, json, type: res.headers.get('content-type') };
   };
 }
 

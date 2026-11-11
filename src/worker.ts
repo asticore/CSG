@@ -88,8 +88,19 @@ app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /\n'));
 /* ------------------------------ first-admin bootstrap ------------------------------ */
 const userCount = async (env: Env) => (await env.DB.prepare('SELECT COUNT(*) AS n FROM "user"').first<{ n: number }>())?.n ?? 0;
 
+/** Edge burst limit per IP (5 per 10 s). Fails open if the binding is missing or errors; the D1 lockouts still apply. */
+async function burstLimited(env: Env, key: string): Promise<boolean> {
+  if (!env.AUTH_LIMIT) return false;
+  try {
+    return !(await env.AUTH_LIMIT.limit({ key })).success;
+  } catch {
+    return false;
+  }
+}
+
 app.post('/api/setup', async (c) => {
   const ip = clientIp(c);
+  if (await burstLimited(c.env, `setup:${ip}`)) return c.json({ error: 'Too many attempts.' }, 429);
   if (await throttled(c.env, `setup:${ip}`, 5, 900)) return c.json({ error: 'Too many attempts.' }, 429);
   const b: any = await c.req.json().catch(() => null);
   const want = c.env.SETUP_TOKEN || '';
@@ -128,6 +139,7 @@ app.all('/api/auth/*', async (c) => {
   const isSignIn = path.endsWith('/sign-in/email');
   const kPair = () => `in:${email}:${ip}`, kEmail = () => `in:${email}`, kIp = () => `ip:${ip}`;
   if (isSignIn) {
+    if (await burstLimited(c.env, `in:${ip}`)) return c.json({ message: 'Too many attempts. Wait a few seconds and try again.' }, 429);
     const b: any = await c.req.raw.clone().json().catch(() => null);
     email = str(b?.email, 254).toLowerCase();
     // Lockout (15 min): 8 failures for this email from this IP, 40 failures for the email from anywhere, 40 from one IP.

@@ -2,6 +2,8 @@ export interface Env {
   DB: D1Database;
   FILES: R2Bucket;
   ASSETS: Fetcher;
+  /** Workers rate limiter (wrangler.jsonc "ratelimits"): burst limit on sign-in and setup. Optional so local tools without it still run. */
+  AUTH_LIMIT?: RateLimit;
   BASE_URL: string;
   /** The only email allowed to run first-time setup. */
   ADMIN_EMAIL: string;

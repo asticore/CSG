@@ -7,6 +7,7 @@ import { meRoutes, passwordRoute } from './me';
 import { runBackup } from './backup';
 import { isOwner, isOwnerEmail, isSuper, pagesFor } from './pages';
 import { training, trainingAdmin } from './training';
+import { reports } from './reports';
 import { branding, serveLogo } from './branding';
 import { clock, events, gateEvent } from './events';
 import { checkinAdmin, cleanupPending, gate, isLiveLink, publicForm } from './checkin';
@@ -218,10 +219,6 @@ const needPage = (key: string) => async (c: any, next: any) => {
   if (!c.get('pages').has(key)) return c.json({ error: 'You do not have access to this page.' }, 403);
   await next();
 };
-const needOwner = async (c: any, next: any) => {
-  if (!c.get('owner')) return c.json({ error: 'Only the owner or a super admin can do this.' }, 403);
-  await next();
-};
 
 const me = new Hono<AppEnv>();
 me.use('/password', async (c, next) => (c.get('impersonatedBy') ? c.json({ error: 'Not available while signed in as someone else.' }, 403) : next()));
@@ -239,7 +236,9 @@ app.use('/api/admin/*', needUser, needReady, needAdmin);
 app.use('/api/admin/users', needPage('users'));
 app.use('/api/admin/users/*', needPage('users'));
 app.use('/api/admin/audit', needPage('users'));
-for (const p of ['/api/admin/backup', '/api/admin/backups', '/api/admin/backups/*', '/api/admin/pages', '/api/admin/access', '/api/admin/access/*']) app.use(p, needOwner); // backups hold everything
+// Owner-level powers are separate permissions that access roles can hold (super admins and the owner have them all).
+for (const p of ['/api/admin/backup', '/api/admin/backups', '/api/admin/backups/*']) app.use(p, needPage('backups')); // backups hold everything
+for (const p of ['/api/admin/access', '/api/admin/access/*']) app.use(p, needPage('roles'));
 app.get('/api/labs/ping', needUser, needReady, needAdmin, needPage('labs'), (c) => c.json({ ok: true })); // example guarded route for a future feature
 app.route('/api/me', me);
 // Event check-in: public form (no login, temporary link), gate team ('gate' page, any login), admin console ('checkin' page).
@@ -268,9 +267,12 @@ app.route('/api/training', training);
 app.use('/api/training-admin/*', needUser, needReady, needAdmin, needPage('training_admin'));
 app.use('/api/training-admin', needUser, needReady, needAdmin, needPage('training_admin'));
 app.route('/api/training-admin', trainingAdmin);
+// Admin -> Reports: each report checks the page whose data it shows (see src/reports.ts).
+app.use('/api/reports/*', needUser, needReady, withPages);
+app.route('/api/reports', reports);
 
 // "Sign in as": the owner (or a super admin) can use the portal as another login for up to an hour (Better Auth impersonation).
-app.post('/api/impersonate', needUser, needReady, needAdmin, needOwner, async (c) => {
+app.post('/api/impersonate', needUser, needReady, needAdmin, needPage('impersonate'), async (c) => {
   if (c.get('impersonatedBy')) return c.json({ error: 'Return to your own account first.' }, 400);
   const b: any = await c.req.json().catch(() => ({}));
   const t = await c.env.DB.prepare('SELECT id, email, banned, role, "superAdmin" FROM "user" WHERE id = ?').bind(str(b.userId, 64)).first<{ id: string; email: string; banned: number; role: string; superAdmin: number }>();
@@ -299,7 +301,9 @@ app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 const PUBLIC_FILES = new Set(['/theme.js', '/login.js', '/auth.css', '/favicon.svg', '/checkin/form.js', '/checkin/checkin.css', '/checkin/lucide.min.js']);
 // The portal shell is the same for every login; what each person sees is decided by their pages (server-enforced).
 const PORTAL_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
-const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me', '/events']);
+const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me', '/events', '/people', '/roles', '/reports', '/hours', '/reviews', '/training/manage', '/settings']);
+// Volunteers and Logins became one People page (Admin menu); old links still land there.
+const MOVED: Record<string, string> = { '/volunteers': '/people', '/logins': '/people', '/users': '/people', '/staff': '/people', '/training-admin': '/training/manage' };
 // Scripts that belong to one page: served only to people allowed that page.
 const PAGE_ASSETS: Record<string, string> = { '/labs.js': 'labs', '/checkin/admin.js': 'checkin', '/checkin/sheet-reader.js': 'checkin', '/checkin/gate.js': 'gate' };
 // Pages behind a page permission (any role that holds it).
@@ -316,6 +320,8 @@ app.get('*', async (c) => {
   if (fm) return (await isLiveLink(c.env, fm[1])) ? serve(c, '/checkin/form.html') : serve(c, '/checkin/expired.html'); // live or opening later
   if (path === '/setup.js') return (await userCount(c.env)) === 0 ? serve(c, path) : c.notFound();
 
+  const moved = MOVED[path.replace(/\/+$/, '')];
+  if (moved) return c.redirect(moved, 301);
   const u = await sessionUser(c);
   const unauth = () => (path === '/' ? c.redirect('/login') : PORTAL_PATHS.has(path) ? c.redirect(`/login?next=${path}`) : c.text('Not found', 404));
   if (!u || u.banned) return unauth();

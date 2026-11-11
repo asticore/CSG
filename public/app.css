@@ -117,6 +117,8 @@ tfoot td{background:var(--alt);border-top:1px solid var(--line)}
 .grid2 label,.fld{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:500;color:var(--mut)}
 .grid2 input,.grid2 select,.grid2 textarea{color:var(--txt);font-size:14px;font-weight:400}
 .checks label{display:inline-flex;gap:6px;align-items:center;margin-right:12px;color:var(--txt);font-size:14px;font-weight:400;flex-direction:row}
+.checks.rolepick label{display:flex;align-items:baseline;flex-wrap:wrap;margin:0 0 6px}
+.checks.rolepick label b{font-weight:600}
 .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
 .acts .l{margin-right:auto}
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--toast);color:#fff;padding:12px 22px;border-radius:999px;z-index:3000;display:none;box-shadow:var(--sh-l);font-weight:500}

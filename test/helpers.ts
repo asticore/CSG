@@ -3,6 +3,8 @@ import { getPlatformProxy } from 'wrangler';
 import { clock, events, gateEvent } from '../src/events';
 import { isSuper, pagesFor } from '../src/pages';
 import { admin } from '../src/admin';
+import { training, trainingAdmin } from '../src/training';
+import { reports } from '../src/reports';
 import type { AppEnv, AuthUser, Env } from '../src/types';
 import { str } from '../src/util';
 
@@ -44,8 +46,15 @@ export function buildApp(env: Env) {
   // /api/admin guarded the same way as src/worker.ts: admins only, 'users' page for logins, owner-level for access.
   app.use('/api/admin/*', async (c, next) => (c.get('user').role === 'admin' ? next() : c.json({ error: 'Forbidden' }, 403)));
   for (const p of ['/api/admin/users', '/api/admin/users/*']) app.use(p, async (c, next) => (c.get('pages').has('users') ? next() : c.json({ error: 'You do not have access to this page.' }, 403)));
-  for (const p of ['/api/admin/pages', '/api/admin/access', '/api/admin/access/*']) app.use(p, async (c, next) => (c.get('owner') ? next() : c.json({ error: 'Only the owner or a super admin can do this.' }, 403)));
+  // Same as src/worker.ts: per-person extra pages need the 'roles' permission (owner and super admins hold every permission).
+  for (const p of ['/api/admin/access', '/api/admin/access/*']) app.use(p, async (c, next) => (c.get('pages').has('roles') ? next() : c.json({ error: 'You do not have access to this page.' }, 403)));
   app.route('/api/admin', admin);
+  const page = (k: string) => async (c: any, next: any) => (c.get('pages').has(k) ? next() : c.json({ error: 'You do not have access to this page.' }, 403));
+  for (const p of ['/api/training', '/api/training/*']) app.use(p, page('training'));
+  app.route('/api/training', training);
+  for (const p of ['/api/training-admin', '/api/training-admin/*']) app.use(p, async (c, next) => (c.get('user').role === 'admin' ? next() : c.json({ error: 'Forbidden' }, 403)), page('training_admin'));
+  app.route('/api/training-admin', trainingAdmin);
+  app.route('/api/reports', reports);
 
   return async (method: string, path: string, user: string | null, opts: { body?: unknown; eventId?: string } = {}) => {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
@@ -56,11 +65,13 @@ export function buildApp(env: Env) {
   };
 }
 
-const TABLES = ['time_clock', 'event_items', 'event_roles', 'events', 'audit_log', 'page_access', 'staff', 'account', '"user"'];
+const TABLES = ['training_completions', 'training_modules', 'gate_logs', 'user_roles', 'time_clock', 'event_items', 'event_roles', 'events', 'audit_log', 'page_access', 'staff', 'account', '"user"'];
 
 /** Wipe the tables these tests touch and seed a small cast of logins. */
 export async function reset(env: Env) {
   await env.DB.batch(TABLES.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.prepare(`DELETE FROM access_roles WHERE builtin = 0`).run();
+  await env.DB.prepare(`UPDATE access_roles SET pages = '[]' WHERE id IN ('administrator', 'volunteer')`).run();
   const now = new Date().toISOString();
   const users: [string, string, string, number][] = [
     ['owner', OWNER_EMAIL, 'admin', 0],
@@ -76,8 +87,11 @@ export async function reset(env: Env) {
   await grant(env, 'user:manager', 'events');
 }
 
+/** 'role:admin' / 'role:user' add the page to the built-in Administrator / Volunteer access role; 'user:<id>' gives one person an extra page. */
 export const grant = (env: Env, subject: string, page: string) =>
-  env.DB.prepare('INSERT OR IGNORE INTO page_access (page, subject) VALUES (?, ?)').bind(page, subject).run();
+  subject.startsWith('role:')
+    ? env.DB.prepare(`UPDATE access_roles SET pages = (SELECT json_group_array(value) FROM (SELECT value FROM json_each(pages) UNION SELECT ?)) WHERE id = ?`).bind(page, subject === 'role:admin' ? 'administrator' : 'volunteer').run()
+    : env.DB.prepare('INSERT OR IGNORE INTO page_access (page, subject) VALUES (?, ?)').bind(page, subject).run();
 
 export async function addEvent(env: Env, id: string, startsAt: Date, endsAt: Date, roles: [string, string][] = []) {
   await env.DB.prepare('INSERT INTO events (id, name, starts_at, ends_at) VALUES (?, ?, ?, ?)').bind(id, `Event ${id}`, startsAt.toISOString(), endsAt.toISOString()).run();

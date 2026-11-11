@@ -99,8 +99,7 @@ describe('per-login page access', () => {
     expect(await directPages('admin')).toEqual(['settings', 'training_admin']);
     r = await call('GET', '/api/admin/access?user=admin', 'owner');
     expect(r.json.direct.sort()).toEqual(['settings', 'training_admin']);
-    expect(r.json.role.admin.sort()).toEqual(['roster', 'users']);
-    expect(r.json.role.user).toEqual(['gate']);
+    expect(r.json.pages.some((p: any) => p.key === 'roles' && p.perm)).toBe(true);
     // replacing the list removes pages that are no longer ticked
     await call('PUT', '/api/admin/access/admin', 'owner', { body: { pages: ['settings'] } });
     expect(await directPages('admin')).toEqual(['settings']);

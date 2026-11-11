@@ -5679,7 +5679,7 @@ function viewTraining() {
   const done = T.modules.filter(m => T.completed[m.id]).length;
   const card = (m, mi) => {
     const at = T.completed[m.id], sel = ui.trnSel[m.id] || { a: [], read: false }, res = ui.trnRes[m.id];
-    const paras = String(m.body || '').split(/\n\s*\n/).filter(x => x.trim()).map(x => `<p style="white-space:pre-line;margin:0 0 10px">${esc(x.trim())}</p>`).join('');
+    const paras = trnBody(m.body);
     const vid = /^https:\/\//.test(m.video_url || '') ? `<p><a href="${esc(m.video_url)}" target="_blank" rel="noopener noreferrer">&#9654; Watch the video (opens in a new tab)</a></p>` : '';
     let act = '';
     if (!at && m.quiz.length) {
@@ -5691,6 +5691,15 @@ function viewTraining() {
     return `<div class="card pad" style="margin-bottom:14px"><div class="bar" style="margin-bottom:8px"><h3 style="margin:0;flex:1 1 auto">${esc(m.title)}</h3>${at ? `<span class="tag g">Completed ${esc(dmy(at))}</span>` : '<span class="tag">Not started</span>'}</div>${paras}${vid}${act}</div>`;
   };
   return `<h2>Training</h2><p class="mut">${done} of ${T.modules.length} complete</p>${T.modules.map(card).join('') || '<div class="card pad"><p class="mut" style="margin:0">There is no training to complete right now.</p></div>'}`;
+}
+// Module text: blank line = new block; a block starting "## " is a heading; a block of "- " lines is a bullet list.
+function trnBody(body) {
+  return String(body || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).map(x => {
+    if (x.startsWith('## ')) { const [h, ...rest] = x.split('\n'); return `<h4 style="margin:16px 0 6px">${esc(h.slice(3).trim())}</h4>` + (rest.length ? trnBody(rest.join('\n')) : ''); }
+    const lines = x.split('\n').map(l => l.trim());
+    if (lines.every(l => /^- /.test(l))) return `<ul style="margin:0 0 10px;padding-left:20px">${lines.map(l => `<li style="margin:0 0 4px">${esc(l.slice(2))}</li>`).join('')}</ul>`;
+    return `<p style="white-space:pre-line;margin:0 0 10px">${esc(x)}</p>`;
+  }).join('');
 }
 async function trnSubmit(id) {
   const m = ui.trn.modules.find(x => x.id === id); if (!m) return;
@@ -5728,7 +5737,7 @@ function viewTrainingAdmin() {
   <div class="bar"><b>Progress</b><select data-chg="taf" aria-label="Show"><option value="all" ${flt === 'all' ? 'selected' : ''}>Everyone</option><option value="user" ${flt === 'user' ? 'selected' : ''}>Volunteers</option><option value="admin" ${flt === 'admin' ? 'selected' : ''}>Administrators</option></select></div>
   <div class="card"><table><thead><tr><th>Person</th><th>Access</th>${T.modules.map(m => `<th>${esc(m.title)}${m.active ? '' : ' (hidden)'}</th>`).join('')}<th>Done</th></tr></thead><tbody>${rows || `<tr><td colspan="${T.modules.length + 3}" class="mut">No people to show.</td></tr>`}</tbody></table></div>
   <p class="small mut">Click a date to reset someone's completion (for example after you change a module). Done counts active modules only.</p>
-  <div class="bar" style="margin-top:18px"><h3 style="margin:0">Modules</h3><span class="sp"></span><button class="b p" data-act="taedit">+ Add module</button></div>
+  <div class="bar" style="margin-top:18px"><h3 style="margin:0">Modules</h3><span class="sp"></span><button class="b" data-act="tastarter" title="Adds the gate team, screening and R&amp;A modules. Modules you already have are not changed.">Add role starter modules</button> <button class="b p" data-act="taedit">+ Add module</button></div>
   <div class="card"><table><thead><tr><th>Order</th><th>Title</th><th>Quiz</th><th>Status</th><th></th></tr></thead><tbody>${mods || '<tr><td colspan="5" class="mut">No modules yet.</td></tr>'}</tbody></table></div>`;
 }
 function taEdit(id) {
@@ -5736,7 +5745,7 @@ function taEdit(id) {
   const Q = ex ? JSON.parse(JSON.stringify(ex.quiz)) : [];
   const m = modal(`<h2>${ex ? 'Edit' : 'Add'} training module</h2>
     <div class="grid2"><label class="full">Title<input id="tm_t" maxlength="120" value="${esc(ex ? ex.title : '')}"></label>
-    <label class="full">Content (leave a blank line between paragraphs)<textarea id="tm_b" rows="8" maxlength="20000">${esc(ex ? ex.body : '')}</textarea></label>
+    <label class="full">Content (blank line between paragraphs; start a line with ## for a heading, - for a bullet)<textarea id="tm_b" rows="8" maxlength="20000">${esc(ex ? ex.body : '')}</textarea></label>
     <label class="full">Video link (optional, must start with https://)<input id="tm_v" maxlength="500" value="${esc(ex && ex.video_url ? ex.video_url : '')}"></label>
     <label>Order (lowest first)<input id="tm_s" type="number" value="${esc(ex ? ex.sort : (ui.ta.modules.length + 1))}"></label>
     <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:14px;justify-content:flex-start"><input type="checkbox" id="tm_a" ${!ex || ex.active ? 'checked' : ''}> Active (people can see it)</label></div>
@@ -6048,6 +6057,7 @@ document.addEventListener('click', e => {
     case 'grp': if (menuBtn === b) closeMenu(); else openMenu(b, e.detail === 0); break;
     case 'trnsubmit': trnSubmit(d.id); break;
     case 'taedit': taEdit(d.id); break;
+    case 'tastarter': if (confirm('Add the role starter modules (gate team, screening entrants, R&A team)? Modules you already have are not changed, and you can edit or hide the new ones afterwards.')) api('POST', '/api/training-admin/starter').then(r => { toast(r.added ? `${r.added} module${r.added === 1 ? '' : 's'} added` : 'The starter modules are already installed'); loadTA(); }).catch(err => alert(err.message)); break;
     case 'tadel': { const m = ui.ta.modules.find(x => x.id === d.id); if (m && confirm(`Delete the module "${m.title}" and everyone's completion of it?`)) api('DELETE', `/api/training-admin/${encodeURIComponent(d.id)}`).then(() => { toast('Module deleted'); loadTA(); }).catch(err => alert(err.message)); break; }
     case 'tareset': { const m = ui.ta.modules.find(x => x.id === d.m), p = ui.ta.people.find(x => x.id === d.u); if (m && p && confirm(`Reset completion of "${m.title}" for ${p.name}? They will need to complete it again.`)) api('DELETE', `/api/training-admin/${encodeURIComponent(d.m)}/completions/${encodeURIComponent(d.u)}`).then(() => { toast('Completion reset'); loadTA(); }).catch(err => alert(err.message)); break; }
     case 'uimp': { const u = (ui.users || []).find(x => x.id === d.id); if (u && confirm(`Use the portal as ${u.name} for up to 1 hour?`)) flushSave().then(() => api('POST', '/api/impersonate', { userId: u.id })).then(() => { location.href = '/'; }).catch(err => alert(err.message)); break; }

@@ -27,6 +27,8 @@ Open items to come back to. Tick them off (`[x]`) in the PR that finishes them.
 - [ ] Events: create your first event (Event -> Events -> + New event) and assign duty officer, shift supervisor, SOC and R&A heads, and team.
 
 ## Done
+- [x] Decided (Matt, 2026-11-11): keep screening separate from status. Status decides entry at the gate; screening shows who the team has actually checked, which matters now forms can auto-approve (PR #25).
+- [x] Bulk status change on Attendees, per-form status on submit, waiting page rechecks every 30 seconds (PR #25).
 - [x] Events with roles, run sheet, R&A lists and situational analysis; gate per event (6-hour window); clock in/out; roster year overview.
 - [x] One portal for everyone: check-in admin and gate as tabs, dropdown menus, volunteer profile + training, owner "Sign in as".
 - [x] Event check-in system: public form at expiring /f/<random> links, gate page (/gate), admin console (/checkin).

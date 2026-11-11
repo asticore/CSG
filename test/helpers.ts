@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { getPlatformProxy } from 'wrangler';
 import { clock, events, gateEvent } from '../src/events';
-import { isOwner, pagesFor } from '../src/pages';
+import { isSuper, pagesFor } from '../src/pages';
+import { admin } from '../src/admin';
 import type { AppEnv, AuthUser, Env } from '../src/types';
 import { str } from '../src/util';
 
@@ -23,11 +24,11 @@ export function buildApp(env: Env) {
   app.use('/api/*', async (c, next) => {
     const id = c.req.header('x-test-user');
     if (!id) return c.json({ error: 'Not signed in' }, 401);
-    const u = await env.DB.prepare('SELECT id, name, email, role, banned FROM "user" WHERE id = ?').bind(id).first<AuthUser>();
+    const u = await env.DB.prepare('SELECT id, name, email, role, banned, "superAdmin" FROM "user" WHERE id = ?').bind(id).first<AuthUser>();
     if (!u) return c.json({ error: 'Not signed in' }, 401);
     c.set('user', u);
     c.set('pages', await pagesFor(env, u));
-    c.set('owner', isOwner(env, u));
+    c.set('owner', isSuper(env, u));
     await next();
   });
   app.use('/api/gate/*', async (c, next) => {
@@ -40,6 +41,11 @@ export function buildApp(env: Env) {
   app.get('/api/gate/ping', (c) => c.json({ event: c.get('event') }));
   app.route('/api/events', events);
   app.route('/api/clock', clock);
+  // /api/admin guarded the same way as src/worker.ts: admins only, 'users' page for logins, owner-level for access.
+  app.use('/api/admin/*', async (c, next) => (c.get('user').role === 'admin' ? next() : c.json({ error: 'Forbidden' }, 403)));
+  for (const p of ['/api/admin/users', '/api/admin/users/*']) app.use(p, async (c, next) => (c.get('pages').has('users') ? next() : c.json({ error: 'You do not have access to this page.' }, 403)));
+  for (const p of ['/api/admin/pages', '/api/admin/access', '/api/admin/access/*']) app.use(p, async (c, next) => (c.get('owner') ? next() : c.json({ error: 'Only the owner or a super admin can do this.' }, 403)));
+  app.route('/api/admin', admin);
 
   return async (method: string, path: string, user: string | null, opts: { body?: unknown; eventId?: string } = {}) => {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
@@ -50,7 +56,7 @@ export function buildApp(env: Env) {
   };
 }
 
-const TABLES = ['time_clock', 'event_items', 'event_roles', 'events', 'audit_log', 'page_access', '"user"'];
+const TABLES = ['time_clock', 'event_items', 'event_roles', 'events', 'audit_log', 'page_access', 'staff', 'account', '"user"'];
 
 /** Wipe the tables these tests touch and seed a small cast of logins. */
 export async function reset(env: Env) {

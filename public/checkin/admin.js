@@ -103,7 +103,7 @@
     '<div id="admin-panel-fields" hidden>' +
       '<div class="card pad" style="margin-bottom:14px">' +
         '<h3 style="margin:0" id="fld-form-title">Add a field to the library</h3>' +
-        '<p class="small mut" style="margin:2px 0 0">Only you, as the portal owner, can add or change fields. Admins build each form from this list and choose which fields are mandatory.</p>' +
+        '<p class="small mut" style="margin:2px 0 0">Only the owner and super admins can add or change fields. Admins build each form from this list and choose which fields are mandatory.</p>' +
         '<div class="grid2" style="margin-top:12px">' +
           '<label>Field name (guests see this)<input type="text" id="fld-label" maxlength="120" placeholder="e.g. Proof of address"></label>' +
           '<label>Type<select id="fld-type"></select></label>' +

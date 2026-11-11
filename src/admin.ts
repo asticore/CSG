@@ -9,36 +9,58 @@ export const admin = new Hono<AppEnv>();
 
 type Result = { id: string; email: string; tempPassword: string };
 
-async function createLogin(env: AppEnv['Bindings'], o: { email: string; name: string; role: 'admin' | 'user'; staffId?: string }): Promise<Result> {
+/** What an admin picks when issuing a login. 'super_admin' is stored as role 'admin' + superAdmin = 1. */
+export type Level = 'super_admin' | 'admin' | 'user';
+export const parseLevel = (v: unknown): Level => (v === 'super_admin' ? 'super_admin' : v === 'admin' ? 'admin' : 'user');
+const levelOf = (u: { role: string; superAdmin?: unknown }): Level => (u.role !== 'admin' ? 'user' : u.superAdmin ? 'super_admin' : 'admin');
+const LEVEL_TEXT: Record<Level, string> = { super_admin: 'super admin', admin: 'admin', user: 'volunteer' };
+
+/** Cleans a list of page keys for one login: known pages only, and team pages only for volunteers. */
+export function cleanPages(v: unknown, level: Level): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.map((x) => str(x, 40)))].filter((k) => PAGE_KEYS.has(k) && (level !== 'user' || TEAM_PAGES.has(k)));
+}
+const pageStmts = (env: AppEnv['Bindings'], id: string, pages: string[]) => [
+  env.DB.prepare('DELETE FROM page_access WHERE subject = ?').bind(`user:${id}`),
+  ...pages.map((p) => env.DB.prepare('INSERT INTO page_access (page, subject) VALUES (?, ?)').bind(p, `user:${id}`)),
+];
+
+async function createLogin(env: AppEnv['Bindings'], o: { email: string; name: string; level: Level; staffId?: string; pages?: string[] }): Promise<Result> {
   const id = crypto.randomUUID().replace(/-/g, '');
   const pw = tempPassword();
   const hash = await hashPassword(pw);
   const t = nowIso();
   const stmts = [
-    env.DB.prepare('INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt", role, banned, "mustChangePassword") VALUES (?, ?, ?, 1, ?, ?, ?, 0, 1)').bind(id, o.name, o.email, t, t, o.role),
+    env.DB.prepare('INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt", role, "superAdmin", banned, "mustChangePassword") VALUES (?, ?, ?, 1, ?, ?, ?, ?, 0, 1)')
+      .bind(id, o.name, o.email, t, t, o.level === 'user' ? 'user' : 'admin', o.level === 'super_admin' ? 1 : 0),
     env.DB.prepare("INSERT INTO account (id, \"accountId\", \"providerId\", \"userId\", password, \"createdAt\", \"updatedAt\") VALUES (?, ?, 'credential', ?, ?, ?, ?)").bind(crypto.randomUUID().replace(/-/g, ''), id, id, hash, t, t),
   ];
   if (o.staffId) stmts.push(env.DB.prepare('UPDATE staff SET user_id = ? WHERE id = ? AND user_id IS NULL').bind(id, o.staffId));
+  if (o.pages?.length) stmts.push(...pageStmts(env, id, o.pages));
   await env.DB.batch(stmts);
   return { id, email: o.email, tempPassword: pw };
 }
 
 admin.get('/users', async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.role, u.banned, u."mustChangePassword" AS mustChange, u."createdAt" AS createdAt,
+    `SELECT u.id, u.name, u.email, u.role, u."superAdmin" AS superAdmin, u.banned, u."mustChangePassword" AS mustChange, u."createdAt" AS createdAt,
             s.id AS staffId, s.name AS staffName,
             (SELECT MAX("createdAt") FROM session WHERE "userId" = u.id) AS lastSignIn
        FROM "user" u LEFT JOIN staff s ON s.user_id = u.id ORDER BY u.role, u.name`,
   ).all();
-  return c.json({ users: rows.results.map((u: any) => ({ ...u, owner: isOwnerEmail(c.env, u.email) })) });
+  return c.json({ users: rows.results.map((u: any) => ({ ...u, superAdmin: u.role === 'admin' && !!u.superAdmin, owner: isOwnerEmail(c.env, u.email) })) });
 });
 
 admin.post('/users', async (c) => {
   const b: any = await c.req.json().catch(() => null);
   const email = str(b?.email, 254).toLowerCase();
   const name = str(b?.name, 100);
-  const role = b?.role === 'admin' ? 'admin' : 'user';
+  const level = parseLevel(b?.role);
   const staffId = str(b?.staffId, 64);
+  // Only the owner or a super admin can issue a super admin, or choose someone's individual pages.
+  if (level === 'super_admin' && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can issue a super admin login.' }, 403);
+  if (Array.isArray(b?.pages) && b.pages.length && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can choose page access.' }, 403);
+  const pages = level === 'super_admin' ? [] : cleanPages(b?.pages, level);
   if (!isEmail(email)) return c.json({ error: 'Enter a valid email address.' }, 400);
   if (!name) return c.json({ error: 'Enter a name.' }, 400);
   if (await c.env.DB.prepare('SELECT 1 FROM "user" WHERE email = ?').bind(email).first()) return c.json({ error: 'A login with that email already exists.' }, 409);
@@ -47,8 +69,9 @@ admin.post('/users', async (c) => {
     if (!s) return c.json({ error: 'Volunteer not found - save the volunteer first.' }, 404);
     if (s.user_id) return c.json({ error: 'That volunteer already has a login.' }, 409);
   }
-  const r = await createLogin(c.env, { email, name, role, staffId: staffId || undefined });
-  await audit(c.env, actor(c), 'user.create', `${email} (${role})`, clientIp(c), c.get('user').id);
+  const r = await createLogin(c.env, { email, name, level, staffId: staffId || undefined, pages });
+  if (staffId) await bumpRev(c.env);
+  await audit(c.env, actor(c), 'user.create', `${email} (${LEVEL_TEXT[level]})${staffId ? ' linked to volunteer' : ''}${pages.length ? ' pages: ' + pages.join(',') : ''}`, clientIp(c), c.get('user').id);
   return c.json(r);
 });
 
@@ -66,19 +89,22 @@ admin.post('/users/bulk', async (c) => {
     if (seen.has(email)) { skipped.push({ name: s.name, email, reason: 'Duplicate email in list' }); continue; }
     seen.add(email);
     if (await c.env.DB.prepare('SELECT 1 FROM "user" WHERE email = ?').bind(email).first()) { skipped.push({ name: s.name, email, reason: 'Email already has a login' }); continue; }
-    created.push({ ...(await createLogin(c.env, { email, name: s.name, role: 'user', staffId: s.id })), name: s.name });
+    created.push({ ...(await createLogin(c.env, { email, name: s.name, level: 'user', staffId: s.id })), name: s.name });
   }
   await bumpRev(c.env);
   await audit(c.env, actor(c), 'user.bulk-create', `${created.length} created, ${skipped.length} skipped`, clientIp(c), c.get('user').id);
   return c.json({ created, skipped, more });
 });
 
-async function target(c: any): Promise<{ id: string; email: string; role: string } | Response> {
+type Target = { id: string; name: string; email: string; role: string; superAdmin: number };
+async function target(c: any): Promise<Target | Response> {
   const id = c.req.param('id');
-  const u = await c.env.DB.prepare('SELECT id, email, role FROM "user" WHERE id = ?').bind(id).first();
+  const u = await c.env.DB.prepare('SELECT id, name, email, role, "superAdmin" FROM "user" WHERE id = ?').bind(id).first();
   if (!u) return c.json({ error: 'Login not found.' }, 404);
   // Only the owner may reset, disable, demote or delete the owner's own login.
   if (isOwnerEmail(c.env, u.email) && !isOwner(c.env, c.get('user'))) return c.json({ error: 'Only the portal owner can change the owner login.' }, 403);
+  // Only the owner or a super admin may change a super admin's login.
+  if (u.role === 'admin' && u.superAdmin && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can change a super admin login.' }, 403);
   return u;
 }
 const isSelf = (c: any, id: string) => c.get('user').id === id;
@@ -112,19 +138,66 @@ admin.post('/users/:id/role', async (c) => {
   const u = await target(c); if (u instanceof Response) return u;
   if (isSelf(c, u.id)) return c.json({ error: 'You cannot change your own role.' }, 400);
   const b = await c.req.json().catch(() => ({}));
-  const role = b?.role === 'admin' ? 'admin' : 'user';
+  const level = parseLevel(b?.role);
+  if (isOwnerEmail(c.env, u.email) && level !== 'admin') return c.json({ error: 'The owner login is always an administrator.' }, 400);
+  if ((level === 'super_admin' || levelOf(u) === 'super_admin') && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can grant or remove super admin.' }, 403);
   await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE "user" SET role = ?, "updatedAt" = ? WHERE id = ?').bind(role, nowIso(), u.id),
+    c.env.DB.prepare('UPDATE "user" SET role = ?, "superAdmin" = ?, "updatedAt" = ? WHERE id = ?').bind(level === 'user' ? 'user' : 'admin', level === 'super_admin' ? 1 : 0, nowIso(), u.id),
     c.env.DB.prepare('DELETE FROM session WHERE "userId" = ?').bind(u.id),
   ]);
-  await audit(c.env, actor(c), 'user.role', `${u.email} -> ${role}`, clientIp(c), c.get('user').id);
+  await audit(c.env, actor(c), 'user.role', `${u.email} -> ${LEVEL_TEXT[level]}`, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
+});
+
+// Link a login to a volunteer profile (or unlink it with staffId ''). A profile holds at most one login.
+admin.post('/users/:id/link', async (c) => {
+  const u = await target(c); if (u instanceof Response) return u;
+  const b: any = await c.req.json().catch(() => ({}));
+  const staffId = str(b?.staffId, 64);
+  let staffName = '';
+  if (staffId) {
+    const s = await c.env.DB.prepare('SELECT name, user_id FROM staff WHERE id = ?').bind(staffId).first<{ name: string; user_id: string | null }>();
+    if (!s) return c.json({ error: 'Volunteer not found.' }, 404);
+    if (s.user_id && s.user_id !== u.id) return c.json({ error: 'That volunteer already has a different login.' }, 409);
+    staffName = s.name;
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE staff SET user_id = NULL WHERE user_id = ?').bind(u.id),
+    ...(staffId ? [c.env.DB.prepare('UPDATE staff SET user_id = ? WHERE id = ?').bind(u.id, staffId)] : []),
+  ]);
+  await bumpRev(c.env);
+  await audit(c.env, actor(c), staffId ? 'user.link' : 'user.unlink', `${u.email}${staffId ? ' -> ' + staffName : ''}`, clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
+});
+
+// Page access for one login (owner and super admins only, enforced in worker.ts).
+// GET /access?user=<id> -> every page, which pages each role already gets, and the pages given to that login directly.
+admin.get('/access', async (c) => {
+  const rows = (await c.env.DB.prepare(`SELECT page, subject FROM page_access WHERE subject IN ('role:admin', 'role:user')`).all<{ page: string; subject: string }>()).results;
+  const byRole = (r: string) => rows.filter((x) => x.subject === `role:${r}` && PAGE_KEYS.has(x.page)).map((x) => x.page);
+  const id = str(c.req.query('user'), 64);
+  const direct = id ? (await c.env.DB.prepare('SELECT page FROM page_access WHERE subject = ?').bind(`user:${id}`).all<{ page: string }>()).results.map((x) => x.page).filter((k) => PAGE_KEYS.has(k)) : [];
+  return c.json({ pages: PAGES, role: { admin: byRole('admin'), user: byRole('user').filter((k) => TEAM_PAGES.has(k)) }, direct });
+});
+
+// PUT /access/:id { pages: string[] } -> replaces the pages given to that login directly (on top of what their role gets).
+admin.put('/access/:id', async (c) => {
+  const u = await target(c); if (u instanceof Response) return u;
+  const b: any = await c.req.json().catch(() => ({}));
+  const level = levelOf(u);
+  const pages = level === 'super_admin' || isOwnerEmail(c.env, u.email) ? [] : cleanPages(b?.pages, level);
+  await c.env.DB.batch(pageStmts(c.env, u.id, pages));
+  await audit(c.env, actor(c), 'user.pages', `${u.email}: ${pages.join(',') || '(role defaults only)'}`, clientIp(c), c.get('user').id);
+  return c.json({ ok: true, pages });
 });
 
 admin.delete('/users/:id', async (c) => {
   const u = await target(c); if (u instanceof Response) return u;
   if (isSelf(c, u.id)) return c.json({ error: 'You cannot delete your own login.' }, 400);
-  await c.env.DB.prepare('DELETE FROM "user" WHERE id = ?').bind(u.id).run(); // sessions + accounts cascade, staff.user_id -> NULL
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM "user" WHERE id = ?').bind(u.id), // sessions + accounts cascade, staff.user_id -> NULL
+    c.env.DB.prepare('DELETE FROM page_access WHERE subject = ?').bind(`user:${u.id}`),
+  ]);
   await bumpRev(c.env);
   await audit(c.env, actor(c), 'user.delete', u.email, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
@@ -132,8 +205,8 @@ admin.delete('/users/:id', async (c) => {
 
 admin.get('/pages', async (c) => {
   const rows = (await c.env.DB.prepare('SELECT page, subject FROM page_access').all<{ page: string; subject: string }>()).results;
-  const people = (await c.env.DB.prepare(`SELECT id, name, email, role FROM "user" WHERE banned = 0 ORDER BY role, name`).all<{ id: string; name: string; email: string; role: string }>()).results
-    .map((a) => ({ ...a, owner: isOwnerEmail(c.env, a.email) }));
+  const people = (await c.env.DB.prepare(`SELECT id, name, email, role, "superAdmin" FROM "user" WHERE banned = 0 ORDER BY role, name`).all<{ id: string; name: string; email: string; role: string; superAdmin: number }>()).results
+    .map((a) => ({ ...a, superAdmin: a.role === 'admin' && !!a.superAdmin, owner: isOwnerEmail(c.env, a.email) || (a.role === 'admin' && !!a.superAdmin) }));
   const admins = people.filter((p) => p.role === 'admin');
   const access = Object.fromEntries(PAGES.map((p) => {
     const subs = rows.filter((r) => r.page === p.key).map((r) => r.subject);

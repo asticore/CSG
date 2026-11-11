@@ -4220,7 +4220,7 @@ async function signOut() {
 }
 async function showData() {
   const m = modal(`<h2>Account &amp; backups</h2>
-    <p><b>${esc(me.name)}</b> <span class="mut">${esc(me.email)}</span> <span class="tag">${me.role === 'admin' ? 'Administrator' : 'Volunteer'}</span></p>
+    <p><b>${esc(me.name)}</b> <span class="mut">${esc(me.email)}</span> <span class="tag">${esc(roleLabel({ ...me, owner: me.primaryOwner }))}</span></p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${me.impersonating ? '' : '<button class="b" id="a_pw">Change password</button>'}<button class="b d" id="a_out">${me.impersonating ? 'Sign out completely' : 'Sign out'}</button></div>
     <p class="thlbl" style="margin:16px 0 6px">Appearance</p>${themeSeg()}
     ${canData() ? `<p class="small mut" style="margin-top:14px">Data is saved to the secure CSG database automatically. A full backup is also taken every night and the last 30 are kept.</p>
@@ -4281,39 +4281,111 @@ function viewUsers() {
   const rows = ui.users.map(u => {
     const self = u.id === me.id;
     return `<tr><td><b>${esc(u.name)}</b>${self ? ' <span class="tag">You</span>' : ''}<div class="small mut">${esc(u.email)}</div></td>
-      <td><span class="tag ${u.role === 'admin' ? 'g' : ''}">${u.role === 'admin' ? 'Administrator' : 'Volunteer'}</span></td>
-      <td>${u.staffId ? `<button class="b sm" data-act="editStaff" data-id="${esc(u.staffId)}">${esc(u.staffName)}</button>` : '<span class="mut">-</span>'}</td>
+      <td><span class="tag ${u.role === 'admin' ? 'g' : ''}">${esc(roleLabel(u))}</span></td>
+      <td>${u.staffId ? `<button class="b sm" data-act="editStaff" data-id="${esc(u.staffId)}">${esc(u.staffName)}</button>` : `<span class="mut">-</span>${locked(u) ? '' : ` <button class="b sm" data-act="uaccess" data-id="${esc(u.id)}" title="Link this login to a volunteer profile">Link</button>`}`}</td>
       <td>${u.banned ? '<span class="tag r">Disabled</span>' : u.mustChange ? '<span class="tag w">Must set password</span>' : '<span class="tag g">Active</span>'}</td>
       <td class="small">${u.lastSignIn ? esc(new Date(u.lastSignIn).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })) : '<span class="mut">never</span>'}</td>
-      <td style="white-space:nowrap">${u.owner && !me.owner ? '<span class="mut small">Owner</span>' : `<button class="b sm" data-act="ureset" data-id="${esc(u.id)}">Reset password</button>
+      <td style="white-space:nowrap">${locked(u) ? `<span class="mut small">${esc(roleLabel(u))}</span>` : `${self ? '' : `<button class="b sm p" data-act="uaccess" data-id="${esc(u.id)}" title="Role, pages and volunteer profile">Access</button>`}
+        <button class="b sm" data-act="ureset" data-id="${esc(u.id)}">Reset password</button>
         ${self ? '' : `<button class="b sm" data-act="uban" data-id="${esc(u.id)}" data-v="${u.banned ? 0 : 1}">${u.banned ? 'Enable' : 'Disable'}</button>
-        <button class="b sm" data-act="urole" data-id="${esc(u.id)}" data-v="${u.role === 'admin' ? 'user' : 'admin'}">${u.role === 'admin' ? 'Make volunteer' : 'Make admin'}</button>
         <button class="b sm d" data-act="udel" data-id="${esc(u.id)}">Delete</button>
-        ${me.owner && !u.banned ? `<button class="b sm" data-act="uimp" data-id="${esc(u.id)}" title="Use the portal as this person for up to 1 hour">Sign in as</button>` : ''}`}`}</td></tr>`;
+        ${me.owner && !u.banned && (me.primaryOwner || (!u.owner && !u.superAdmin)) ? `<button class="b sm" data-act="uimp" data-id="${esc(u.id)}" title="Use the portal as this person for up to 1 hour">Sign in as</button>` : ''}`}`}</td></tr>`;
   }).join('');
   const audit = ui.showAudit ? `<h3>Activity log (latest 150)</h3><div class="card" style="overflow:auto"><table><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th><th>Detail</th><th>IP</th></tr></thead><tbody>${(ui.audit || []).map(a => `<tr><td class="small">${esc(a.ts)}</td><td class="small">${esc(a.actor || '')}</td><td class="small">${esc(a.action)}</td><td class="small">${esc(a.detail || '')}</td><td class="small">${esc(a.ip || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Loading...</td></tr>'}</tbody></table></div>` : '';
   return `<h2>Logins <span class="mut small">(${ui.users.length})</span></h2>
-    <div class="bar"><button class="b p" data-act="uadd">+ Add login</button>
+    <div class="bar"><button class="b p" data-act="uadd">+ Issue a login</button>
       <button class="b" data-act="ubulk" ${noLogin ? '' : 'disabled'}>Create logins for ${noLogin} volunteer${noLogin === 1 ? '' : 's'} with an email</button>
       <button class="b" data-act="uaudit">${ui.showAudit ? 'Hide' : 'Show'} activity log</button></div>
     <div class="card" style="overflow:auto"><table><thead><tr><th>Person</th><th>Access</th><th>Volunteer profile</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="small mut">Volunteers sign in at <b>${esc(location.origin)}/login</b> to see their own shifts and update their contact and emergency details. They cannot see anyone else. Administrators see everything. Disabling a login signs the person out immediately.</p>${audit}`;
+    <p class="small mut">Everyone signs in at <b>${esc(location.origin)}/login</b>. <b>Super admins</b> have the owner's powers: every page, page permissions and the Field Library. <b>Administrators</b> and <b>Volunteers</b> get the pages their role has in Settings &rarr; Page permissions, plus any extra pages you tick for them under <b>Access</b>. Volunteers can only ever be given team pages. Disabling a login signs the person out immediately.</p>${audit}`;
 }
-async function addLoginModal() {
-  const m = modal(`<h2>Add login</h2><div class="grid2">
-    <label>Name<input id="u_name" autocomplete="off"></label><label>Email<input id="u_email" type="email" autocomplete="off"></label>
-    <label class="full">Access<select id="u_role"><option value="admin">Administrator - full access to the portal</option><option value="user">Volunteer - own profile and shifts only</option></select></label>
-    <label class="full">Link to volunteer profile (optional)<select id="u_staff"><option value="">- none -</option>${db.staff.filter(s => !s.userId).sort((a, b) => a.name.localeCompare(b.name)).map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.email ? ' (' + esc(s.email) + ')' : ''}</option>`).join('')}</select></label></div>
-    <div class="acts"><button class="b" id="u_x">Cancel</button><button class="b p" id="u_ok">Create login</button></div>`);
+const roleLabel = u => u.owner ? 'Owner' : u.role !== 'admin' ? 'Volunteer' : u.superAdmin ? 'Super admin' : 'Administrator';
+const levelOf = u => u.role !== 'admin' ? 'user' : u.superAdmin ? 'super_admin' : 'admin';
+// Logins this person cannot change: the owner's (unless you are the owner) and super admins' (unless you are a super admin).
+const locked = u => (u.owner && !me.primaryOwner) || (u.superAdmin && !me.owner);
+let accessInfo = null;
+async function loadAccess(userId) { return api('GET', '/api/admin/access' + (userId ? '?user=' + encodeURIComponent(userId) : '')); }
+function levelOptions(cur) {
+  return [me.owner || cur === 'super_admin' ? ['super_admin', 'Super admin - everything, incl. page permissions and Field Library'] : null,
+    ['admin', 'Administrator - the pages administrators get, plus any you tick'],
+    ['user', 'Volunteer - own profile and shifts, plus any team pages you tick']].filter(Boolean)
+    .map(([v, t]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(t)}</option>`).join('');
+}
+// Page checkboxes for one login. Pages their role already has are shown ticked and locked.
+function pagePicker(A, level, direct) {
+  if (!A) return me.owner ? '<p class="mut small">Loading pages...</p>' : '<p class="small mut">Only the owner or a super admin can give someone extra pages.</p>';
+  if (level === 'super_admin') return '<p class="small mut">Super admins see every page. Nothing to choose.</p>';
+  const viaRole = new Set(level === 'admin' ? A.role.admin : A.role.user);
+  const list = A.pages.filter(p => level === 'admin' || p.team);
+  return `<div class="checks">${list.map(p => viaRole.has(p.key)
+    ? `<label title="Every ${level === 'admin' ? 'administrator' : 'login'} has this page (change it in Settings &rarr; Page permissions)"><input type="checkbox" checked disabled> ${esc(p.label)} <span class="mut small">(${level === 'admin' ? 'all admins' : 'everyone'})</span></label>`
+    : `<label><input type="checkbox" class="pgpick" value="${esc(p.key)}" ${direct.includes(p.key) ? 'checked' : ''}> ${esc(p.label)}</label>`).join('')}</div>`;
+}
+const pickedPages = m => [...m.querySelectorAll('.pgpick:checked')].map(i => i.value);
+function staffOptions(cur) {
+  return `<option value="">- not linked -</option>${db.staff.filter(s => !s.userId || s.id === cur).sort((a, b) => a.name.localeCompare(b.name)).map(s => `<option value="${esc(s.id)}" ${s.id === cur ? 'selected' : ''}>${esc(s.name)}${s.email ? ' (' + esc(s.email) + ')' : ''}</option>`).join('')}`;
+}
+// Issue a login. preset.staff = a volunteer profile to link (from that volunteer's Edit screen).
+async function addLoginModal(preset = {}) {
+  const st = preset.staff;
+  let level = st ? 'user' : 'admin', A = null;
+  const m = modal(`<h2>Issue a login</h2><div class="grid2">
+    <label>Name<input id="u_name" autocomplete="off" value="${esc(st ? st.name : '')}"></label><label>Email<input id="u_email" type="email" autocomplete="off" value="${esc(st ? st.email || '' : '')}"></label>
+    <label class="full">Role<select id="u_role">${levelOptions(level)}</select></label>
+    <label class="full">Volunteer profile<select id="u_staff">${staffOptions(st ? st.id : '')}</select></label>
+    <div class="full fld">Pages<div id="u_pages" style="margin-top:4px"></div></div></div>
+    <p class="small mut">They get a one-time temporary password (shown next) and must choose their own at first sign-in. No email is sent.</p>
+    <div class="acts"><button class="b" id="u_x">Cancel</button><button class="b p" id="u_ok">Create login</button></div>`, true);
+  const paint = () => { const keep = pickedPages(m); $('#u_pages', m).innerHTML = pagePicker(A, level, keep); };
+  paint();
+  if (me.owner) loadAccess('').then(a => { A = a; paint(); }).catch(e => toast(e.message));
+  $('#u_role', m).onchange = e => { level = e.target.value; paint(); };
   $('#u_x', m).onclick = closeModal;
-  $('#u_staff', m).onchange = e => { const s = db.staff.find(x => x.id === e.target.value); if (s) { if (!$('#u_name', m).value) $('#u_name', m).value = s.name; if (!$('#u_email', m).value) $('#u_email', m).value = s.email || ''; $('#u_role', m).value = 'user'; } };
+  $('#u_staff', m).onchange = e => { const s = db.staff.find(x => x.id === e.target.value); if (s) { if (!$('#u_name', m).value) $('#u_name', m).value = s.name; if (!$('#u_email', m).value) $('#u_email', m).value = s.email || ''; } };
   $('#u_ok', m).onclick = async () => {
+    const name = $('#u_name', m).value.trim(), staffId = $('#u_staff', m).value;
+    if (level === 'super_admin' && !confirm(`Make ${name || 'this person'} a SUPER ADMIN? They will be able to see everything, change page permissions and issue other super admins.`)) return;
     try {
       await flushSave();
-      const r = await api('POST', '/api/admin/users', { name: $('#u_name', m).value, email: $('#u_email', m).value, role: $('#u_role', m).value, staffId: $('#u_staff', m).value });
-      await loadAll(false); ui.tab = 'users'; ui.users = null; render();
-      tempModal('Login created', [{ name: $('#u_name', m).value, email: r.email, tempPassword: r.tempPassword }]);
+      const r = await api('POST', '/api/admin/users', { name, email: $('#u_email', m).value, role: level, staffId, pages: me.owner ? pickedPages(m) : [] });
+      if (staffId) { const s = db.staff.find(x => x.id === staffId); if (s) { s.userId = r.id; snap.staff.set(s.id, JSON.stringify(s)); } }
+      ui.users = null; await loadAll(false); render();
+      tempModal('Login created', [{ name, email: r.email, tempPassword: r.tempPassword }]);
     } catch (e) { alert(e.message); }
+  };
+}
+// Role, pages and linked volunteer profile for an existing login.
+async function accessModal(id) {
+  const u = (ui.users || []).find(x => x.id === id); if (!u) return;
+  let level = levelOf(u), A = null, direct = [];
+  const self = u.id === me.id;
+  const m = modal(`<h2>Access: ${esc(u.name)}</h2><p class="small mut" style="margin-top:0">${esc(u.email)}</p><div class="grid2">
+    <label class="full">Role<select id="x_role" ${self || u.owner ? 'disabled' : ''}>${levelOptions(level)}</select></label>
+    <label class="full">Volunteer profile<select id="x_staff">${staffOptions(u.staffId || '')}</select></label>
+    <div class="full fld">Pages<div id="x_pages" style="margin-top:4px"></div></div></div>
+    <p class="small mut">A role change signs them out so it applies straight away. Page changes apply on their next click.</p>
+    <div class="acts"><button class="b" id="x_x">Cancel</button><button class="b p" id="x_ok">Save</button></div>`, true);
+  const paint = () => { const keep = A ? (m.querySelector('.pgpick') ? pickedPages(m) : direct) : []; $('#x_pages', m).innerHTML = u.owner ? '<p class="small mut">The owner sees every page.</p>' : pagePicker(A, level, keep); };
+  paint();
+  if (me.owner) loadAccess(u.id).then(a => { A = a; direct = a.direct; paint(); }).catch(e => toast(e.message));
+  $('#x_role', m).onchange = e => { level = e.target.value; paint(); };
+  $('#x_x', m).onclick = closeModal;
+  $('#x_ok', m).onclick = async () => {
+    const staffId = $('#x_staff', m).value;
+    try {
+      if (!self && !u.owner && level !== levelOf(u)) {
+        if (!confirm(`Change ${u.name} to ${level === 'super_admin' ? 'a SUPER ADMIN (everything)' : level === 'admin' ? 'an administrator' : 'a volunteer'}?`)) return;
+        await api('POST', `/api/admin/users/${id}/role`, { role: level });
+      }
+      if (me.owner && A && !u.owner && level !== 'super_admin') await api('PUT', `/api/admin/access/${id}`, { pages: pickedPages(m) });
+      if (staffId !== (u.staffId || '')) {
+        await flushSave();
+        await api('POST', `/api/admin/users/${id}/link`, { staffId });
+        await loadAll(true);
+      }
+      closeModal(); toast('Access saved');
+    } catch (e) { alert(e.message); }
+    ui.users = null; ui.perms = undefined; render();
   };
 }
 async function userAction(d) {
@@ -4325,9 +4397,6 @@ async function userAction(d) {
     } else if (d.act === 'uban') {
       const ban = d.v === '1'; if (ban && !confirm(`Disable ${nm}? They are signed out immediately and cannot sign in until re-enabled.`)) return;
       await api('POST', `/api/admin/users/${d.id}/ban`, { banned: ban }); toast(ban ? 'Login disabled' : 'Login enabled');
-    } else if (d.act === 'urole') {
-      if (!confirm(`Change ${nm} to ${d.v === 'admin' ? 'an ADMINISTRATOR (full access)' : 'a volunteer (own profile only)'}?`)) return;
-      await api('POST', `/api/admin/users/${d.id}/role`, { role: d.v }); toast('Access changed');
     } else if (d.act === 'udel') {
       if (!confirm(`Delete the login for ${nm}? The volunteer profile is kept.`)) return;
       await api('DELETE', `/api/admin/users/${d.id}`); await loadAll(true);
@@ -4352,12 +4421,8 @@ async function staffLoginBtn(o, m) {
   const email = $('#f_email', m).value.trim();
   if (email !== (o.email || '')) return alert('Save the new email address first (press Save), then re-open this person to create the login.');
   if (!email) return alert('Add an email address for this person first.');
-  try {
-    await flushSave();
-    const r = await api('POST', '/api/admin/users', { name: o.name, email, role: 'user', staffId: o.id });
-    o.userId = r.id; snap.staff.set(o.id, JSON.stringify(o)); ui.users = null;
-    closeModal(); render(); tempModal('Login created', [{ name: o.name, email, tempPassword: r.tempPassword }]);
-  } catch (e) { alert(e.message); }
+  try { await flushSave(); } catch (e) { return alert(e.message); }
+  addLoginModal({ staff: o }); // pick their role and pages, linked to this profile
 }
 async function staffResetBtn(o) {
   if (!confirm(`Reset the password for ${o.name}? They will be signed out everywhere.`)) return;
@@ -4368,7 +4433,7 @@ async function staffResetBtn(o) {
 async function boot() {
   $('#view').innerHTML = '<p class="mut" style="padding:24px">Loading...</p>';
   try {
-    const setMe = s => { me = { ...s.user, pages: s.pages || [], owner: !!s.owner, impersonating: !!s.impersonating }; };
+    const setMe = s => { me = { ...s.user, pages: s.pages || [], owner: !!s.owner, primaryOwner: !!s.primaryOwner, superAdmin: !!s.superAdmin, impersonating: !!s.impersonating }; };
     setMe(await api('GET', '/api/session'));
     $('#whoami').textContent = me.name;
     if (me.mustChangePassword) { await pwModal(true); setMe(await api('GET', '/api/session')); }
@@ -5556,10 +5621,10 @@ function permCard() {
     const list = p.team ? everyone : others;
     const lab = x => esc(x.name) + (p.team && x.role !== 'admin' ? ' (volunteer)' : '');
     return `<tr><td><b>${esc(p.label)}</b></td><td><select data-chg="pgmode" data-page="${esc(p.key)}">
-      <option value="owner" ${a.mode === 'owner' ? 'selected' : ''}>Only me (owner)</option><option value="admins" ${a.mode === 'admins' ? 'selected' : ''}>All administrators</option>${p.team ? `<option value="all" ${a.mode === 'all' ? 'selected' : ''}>Everyone with a login (admins + volunteers)</option>` : ''}<option value="selected" ${a.mode === 'selected' ? 'selected' : ''}>${p.team ? 'Selected people' : 'Selected administrators'}</option></select>
+      <option value="owner" ${a.mode === 'owner' ? 'selected' : ''}>Only owner and super admins</option><option value="admins" ${a.mode === 'admins' ? 'selected' : ''}>All administrators</option>${p.team ? `<option value="all" ${a.mode === 'all' ? 'selected' : ''}>Everyone with a login (admins + volunteers)</option>` : ''}<option value="selected" ${a.mode === 'selected' ? 'selected' : ''}>${p.team ? 'Selected people' : 'Selected administrators'}</option></select>
       ${a.mode === 'selected' ? `<div class="checks" style="margin-top:6px">${list.map(x => `<label><input type="checkbox" data-chg="pguser" data-page="${esc(p.key)}" data-uid="${esc(x.id)}" ${a.users.includes(x.id) ? 'checked' : ''}> ${lab(x)}</label>`).join('') || `<span class="mut small">No other ${p.team ? 'people' : 'administrators'} yet.</span>`}</div>` : ''}</td></tr>`;
   }).join('');
-  return `<h3>Page permissions</h3><div class="card" style="padding:14px;overflow-x:auto"><p class="small mut" style="margin-top:0">Choose who can open each page. You (the owner) always see everything. Changes apply immediately, and the server enforces them: people without a page cannot load its data or use its features, and without <b>Volunteers</b> they only see names and rosters, not contact details or notes.</p>
+  return `<h3>Page permissions</h3><div class="card" style="padding:14px;overflow-x:auto"><p class="small mut" style="margin-top:0">Choose who can open each page. The owner and super admins always see everything. To give one person extra pages, use <b>Logins &rarr; Access</b>. Changes apply immediately, and the server enforces them: people without a page cannot load its data or use its features, and without <b>Volunteers</b> they only see names and rosters, not contact details or notes.</p>
     <p class="small mut">Volunteers start with Gate, My profile and Training only.</p>
     <table><thead><tr><th>Page</th><th>Who can open it</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -6090,7 +6155,8 @@ document.addEventListener('click', e => {
     case 'uadd': addLoginModal(); break;
     case 'ubulk': bulkLogins(); break;
     case 'uaudit': ui.showAudit = !ui.showAudit; ui.audit = null; render(); break;
-    case 'ureset': case 'uban': case 'urole': case 'udel': userAction({ act: d.act, id: d.id, v: d.v }); break;
+    case 'ureset': case 'uban': case 'udel': userAction({ act: d.act, id: d.id, v: d.v }); break;
+    case 'uaccess': accessModal(d.id); break;
     case 'export': openExport(d.r); break;
     case 'ooview': { const t = shtById(d.id); if (t) { ui.week = mondayOf(parseD(t.date)); ui.tab = 'roster'; render(); } break; }
     case 'dupOne': addOneOff(d.id, true); break;

@@ -24,6 +24,7 @@ export function createAuth(env: Env) {
     user: {
       additionalFields: {
         mustChangePassword: { type: 'boolean', required: false, defaultValue: false, input: false },
+        superAdmin: { type: 'boolean', required: false, defaultValue: false, input: false },
       },
     },
     session: {

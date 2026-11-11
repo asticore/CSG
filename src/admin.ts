@@ -3,7 +3,7 @@ import type { AppEnv } from './types';
 import { actor, audit, bumpRev, clientIp, isEmail, nowIso, str } from './util';
 import { hashPassword, tempPassword } from './password';
 import { runBackup } from './backup';
-import { PAGES, PAGE_KEYS, TEAM_PAGES, isOwner, isOwnerEmail } from './pages';
+import { PAGES, PAGE_KEYS, TEAM_PAGES, fallbackRole, isOwner, isOwnerEmail, parseKeys } from './pages';
 
 export const admin = new Hono<AppEnv>();
 
@@ -14,6 +14,105 @@ export type Level = 'super_admin' | 'admin' | 'user';
 export const parseLevel = (v: unknown): Level => (v === 'super_admin' ? 'super_admin' : v === 'admin' ? 'admin' : 'user');
 const levelOf = (u: { role: string; superAdmin?: unknown }): Level => (u.role !== 'admin' ? 'user' : u.superAdmin ? 'super_admin' : 'admin');
 const LEVEL_TEXT: Record<Level, string> = { super_admin: 'super admin', admin: 'admin', user: 'volunteer' };
+const LEVEL_ROLE: Record<Level, string> = { super_admin: 'super_admin', admin: 'administrator', user: 'volunteer' };
+
+/* ------------------------------ access roles ------------------------------ */
+type Role = { id: string; name: string; description: string; admin: number; pages: string; builtin: number; sort: number };
+/** Permissions that hand out power over other people; only someone with the 'roles' permission can give or take a role holding one. */
+const POWER = new Set(['roles', 'fields', 'backups', 'impersonate']);
+const roleKeys = (r: Role) => parseKeys(r.pages);
+const isPowerRole = (r: Role) => r.id === 'super_admin' || roleKeys(r).some((k) => k === '*' || POWER.has(k));
+async function allRoles(env: AppEnv['Bindings']) {
+  return (await env.DB.prepare('SELECT * FROM access_roles ORDER BY sort, name').all<Role>()).results;
+}
+/** Roles someone holds (their login type's built-in role if none are assigned). */
+async function rolesOf(env: AppEnv['Bindings'], u: { id: string; role: string; superAdmin?: unknown }) {
+  const ids = (await env.DB.prepare('SELECT role_id FROM user_roles WHERE user_id = ?').bind(u.id).all<{ role_id: string }>()).results.map((r) => r.role_id);
+  return ids.length ? ids : [fallbackRole(u)];
+}
+/** Login type that follows from a set of roles: administrator if any role is an admin role; super admin if Super admin is one. */
+const levelFor = (ids: string[], roles: Role[]): Level => (ids.includes('super_admin') ? 'super_admin' : ids.some((id) => roles.find((r) => r.id === id)?.admin) ? 'admin' : 'user');
+/**
+ * Checks a change of roles for one person. Returns an error message, or null when allowed.
+ * Super admin can only be given or taken by the owner or a super admin; other powerful roles need the 'roles' permission.
+ */
+function checkRoleChange(c: any, before: string[], after: string[], roles: Role[]): string | null {
+  if (after.some((id) => !roles.some((r) => r.id === id))) return 'Unknown role.';
+  const changed = [...before.filter((x) => !after.includes(x)), ...after.filter((x) => !before.includes(x))];
+  if (changed.includes('super_admin') && !c.get('owner')) return 'Only the owner or a super admin can give or remove Super admin.';
+  if (changed.some((id) => isPowerRole(roles.find((r) => r.id === id)!)) && !c.get('pages').has('roles')) return 'Only someone who can manage access roles can give or remove that role.';
+  return null;
+}
+const cleanRoleIds = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.map((x) => str(x, 64)).filter(Boolean))].slice(0, 20) : []);
+const roleStmts = (env: AppEnv['Bindings'], userId: string, ids: string[]) => [
+  env.DB.prepare('DELETE FROM user_roles WHERE user_id = ?').bind(userId),
+  ...ids.map((r) => env.DB.prepare('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)').bind(userId, r)),
+];
+
+admin.get('/roles', async (c) => {
+  const P = c.get('pages');
+  if (!P.has('users') && !P.has('roles')) return c.json({ error: 'You do not have access to this page.' }, 403);
+  const roles = await allRoles(c.env);
+  const counts = (await c.env.DB.prepare('SELECT role_id, COUNT(*) AS n FROM user_roles GROUP BY role_id').all<{ role_id: string; n: number }>()).results;
+  return c.json({
+    pages: PAGES,
+    can_edit: P.has('roles'),
+    roles: roles.map((r) => ({ ...r, pages: roleKeys(r), admin: !!r.admin, builtin: !!r.builtin, power: isPowerRole(r), members: counts.find((x) => x.role_id === r.id)?.n || 0 })),
+  });
+});
+admin.use('/roles/*', async (c, next) => (c.get('pages').has('roles') ? next() : c.json({ error: 'Only someone who can manage access roles can do this.' }, 403)));
+admin.post('/roles/save', async (c) => {
+  const b: any = await c.req.json().catch(() => ({}));
+  const name = str(b.name, 60);
+  if (!name) return c.json({ error: 'Enter a role name.' }, 400);
+  const id = str(b.id, 64);
+  const ex = id ? await c.env.DB.prepare('SELECT * FROM access_roles WHERE id = ?').bind(id).first<Role>() : null;
+  if (id && !ex) return c.json({ error: 'Role not found.' }, 404);
+  if (ex?.id === 'super_admin') return c.json({ error: 'Super admin always has everything and cannot be changed.' }, 400);
+  // Built-in roles keep their login type; the Volunteer role stays a volunteer role.
+  const isAdmin = ex?.builtin ? !!ex.admin : !!b.admin;
+  const pages = (Array.isArray(b.pages) ? [...new Set(b.pages.map((x: unknown) => str(x, 40)))] as string[] : []).filter((k) => PAGE_KEYS.has(k) && (isAdmin || TEAM_PAGES.has(k)));
+  // Adding a power to a role (or editing a role that has one) needs the owner or a super admin, so the 'roles' permission cannot be self-escalated into more.
+  if ((pages.some((k) => POWER.has(k)) || (ex && roleKeys(ex).some((k) => POWER.has(k)))) && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can give a role the access roles, Field Library, backups or Sign in as permissions.' }, 403);
+  const rid = ex ? ex.id : 'r_' + crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+  const sort = Number.isFinite(Number(b.sort)) ? Math.round(Number(b.sort)) : 10;
+  await c.env.DB.prepare(
+    `INSERT INTO access_roles (id, name, description, admin, pages, builtin, sort, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, datetime('now'))
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, admin = excluded.admin, pages = excluded.pages, sort = excluded.sort, updated_at = excluded.updated_at`,
+  ).bind(rid, name, str(b.description, 300), isAdmin ? 1 : 0, JSON.stringify(pages), sort).run();
+  // A role switching between admin and volunteer changes its holders' login type.
+  if (ex && !!ex.admin !== isAdmin) await syncHolders(c.env, rid);
+  await audit(c.env, actor(c), ex ? 'role.update' : 'role.create', `${name}: ${pages.join(',') || '(no pages)'}${isAdmin ? ' [admin]' : ''}`, clientIp(c), c.get('user').id);
+  return c.json({ id: rid });
+});
+admin.delete('/roles/:rid', async (c) => {
+  const r = await c.env.DB.prepare('SELECT * FROM access_roles WHERE id = ?').bind(c.req.param('rid')).first<Role>();
+  if (!r) return c.json({ error: 'Role not found.' }, 404);
+  if (r.builtin) return c.json({ error: 'Built-in roles cannot be deleted.' }, 400);
+  if (roleKeys(r).some((k) => POWER.has(k)) && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can delete that role.' }, 403);
+  const holders = (await c.env.DB.prepare('SELECT user_id FROM user_roles WHERE role_id = ?').bind(r.id).all<{ user_id: string }>()).results.map((x) => x.user_id);
+  await c.env.DB.prepare('DELETE FROM access_roles WHERE id = ?').bind(r.id).run(); // user_roles cascade
+  for (const u of holders) await syncLogin(c.env, u);
+  await audit(c.env, actor(c), 'role.delete', r.name, clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
+});
+/** Brings a login's role/superAdmin columns in line with the roles they hold; signs them out if that changed. */
+async function syncLogin(env: AppEnv['Bindings'], userId: string) {
+  const u = await env.DB.prepare('SELECT id, email, role, "superAdmin" FROM "user" WHERE id = ?').bind(userId).first<{ id: string; email: string; role: string; superAdmin: number }>();
+  if (!u || isOwnerEmail(env, u.email)) return;
+  const ids = (await env.DB.prepare('SELECT role_id FROM user_roles WHERE user_id = ?').bind(userId).all<{ role_id: string }>()).results.map((r) => r.role_id);
+  if (!ids.length) { await env.DB.prepare("INSERT INTO user_roles (user_id, role_id) VALUES (?, 'volunteer')").bind(userId).run(); ids.push('volunteer'); }
+  const lv = levelFor(ids, await allRoles(env));
+  const role = lv === 'user' ? 'user' : 'admin', sup = lv === 'super_admin' ? 1 : 0;
+  if (role === u.role && sup === (u.superAdmin ? 1 : 0)) return;
+  await env.DB.batch([
+    env.DB.prepare('UPDATE "user" SET role = ?, "superAdmin" = ?, "updatedAt" = ? WHERE id = ?').bind(role, sup, nowIso(), userId),
+    env.DB.prepare('DELETE FROM session WHERE "userId" = ?').bind(userId),
+  ]);
+}
+async function syncHolders(env: AppEnv['Bindings'], roleId: string) {
+  for (const r of (await env.DB.prepare('SELECT user_id FROM user_roles WHERE role_id = ?').bind(roleId).all<{ user_id: string }>()).results) await syncLogin(env, r.user_id);
+}
 
 /** Cleans a list of page keys for one login: known pages only, and team pages only for volunteers. */
 export function cleanPages(v: unknown, level: Level): string[] {
@@ -25,7 +124,7 @@ const pageStmts = (env: AppEnv['Bindings'], id: string, pages: string[]) => [
   ...pages.map((p) => env.DB.prepare('INSERT INTO page_access (page, subject) VALUES (?, ?)').bind(p, `user:${id}`)),
 ];
 
-async function createLogin(env: AppEnv['Bindings'], o: { email: string; name: string; level: Level; staffId?: string; pages?: string[] }): Promise<Result> {
+async function createLogin(env: AppEnv['Bindings'], o: { email: string; name: string; level: Level; staffId?: string; pages?: string[]; roles?: string[] }): Promise<Result> {
   const id = crypto.randomUUID().replace(/-/g, '');
   const pw = tempPassword();
   const hash = await hashPassword(pw);
@@ -37,6 +136,7 @@ async function createLogin(env: AppEnv['Bindings'], o: { email: string; name: st
   ];
   if (o.staffId) stmts.push(env.DB.prepare('UPDATE staff SET user_id = ? WHERE id = ? AND user_id IS NULL').bind(id, o.staffId));
   if (o.pages?.length) stmts.push(...pageStmts(env, id, o.pages));
+  stmts.push(...roleStmts(env, id, o.roles?.length ? o.roles : [LEVEL_ROLE[o.level]]));
   await env.DB.batch(stmts);
   return { id, email: o.email, tempPassword: pw };
 }
@@ -48,18 +148,28 @@ admin.get('/users', async (c) => {
             (SELECT MAX("createdAt") FROM session WHERE "userId" = u.id) AS lastSignIn
        FROM "user" u LEFT JOIN staff s ON s.user_id = u.id ORDER BY u.role, u.name`,
   ).all();
-  return c.json({ users: rows.results.map((u: any) => ({ ...u, superAdmin: u.role === 'admin' && !!u.superAdmin, owner: isOwnerEmail(c.env, u.email) })) });
+  const ur = (await c.env.DB.prepare('SELECT user_id, role_id FROM user_roles').all<{ user_id: string; role_id: string }>()).results;
+  return c.json({ users: rows.results.map((u: any) => {
+    const mine = ur.filter((x) => x.user_id === u.id).map((x) => x.role_id);
+    return { ...u, superAdmin: u.role === 'admin' && !!u.superAdmin, owner: isOwnerEmail(c.env, u.email), roles: mine.length ? mine : [fallbackRole(u)] };
+  }) });
 });
 
 admin.post('/users', async (c) => {
   const b: any = await c.req.json().catch(() => null);
   const email = str(b?.email, 254).toLowerCase();
   const name = str(b?.name, 100);
-  const level = parseLevel(b?.role);
+  const roles = await allRoles(c.env);
+  // Either a list of access roles (People -> Add person) or a single login type (older callers).
+  const roleIds = Array.isArray(b?.roles) ? cleanRoleIds(b.roles) : [LEVEL_ROLE[parseLevel(b?.role)]];
+  if (!roleIds.length) return c.json({ error: 'Choose at least one role.' }, 400);
+  const level = levelFor(roleIds, roles);
   const staffId = str(b?.staffId, 64);
-  // Only the owner or a super admin can issue a super admin, or choose someone's individual pages.
   if (level === 'super_admin' && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can issue a super admin login.' }, 403);
-  if (Array.isArray(b?.pages) && b.pages.length && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can choose page access.' }, 403);
+  const why = checkRoleChange(c, [], roleIds, roles);
+  if (why) return c.json({ error: why }, 403);
+  // Extra pages on top of their roles need the access roles permission.
+  if (Array.isArray(b?.pages) && b.pages.length && !c.get('pages').has('roles')) return c.json({ error: 'Only someone who can manage access roles can choose extra pages.' }, 403);
   const pages = level === 'super_admin' ? [] : cleanPages(b?.pages, level);
   if (!isEmail(email)) return c.json({ error: 'Enter a valid email address.' }, 400);
   if (!name) return c.json({ error: 'Enter a name.' }, 400);
@@ -69,9 +179,9 @@ admin.post('/users', async (c) => {
     if (!s) return c.json({ error: 'Volunteer not found - save the volunteer first.' }, 404);
     if (s.user_id) return c.json({ error: 'That volunteer already has a login.' }, 409);
   }
-  const r = await createLogin(c.env, { email, name, level, staffId: staffId || undefined, pages });
+  const r = await createLogin(c.env, { email, name, level, staffId: staffId || undefined, pages, roles: roleIds });
   if (staffId) await bumpRev(c.env);
-  await audit(c.env, actor(c), 'user.create', `${email} (${LEVEL_TEXT[level]})${staffId ? ' linked to volunteer' : ''}${pages.length ? ' pages: ' + pages.join(',') : ''}`, clientIp(c), c.get('user').id);
+  await audit(c.env, actor(c), 'user.create', `${email} (${roleIds.map((id) => roles.find((x) => x.id === id)?.name || id).join(', ')})${staffId ? ' linked to volunteer' : ''}${pages.length ? ' pages: ' + pages.join(',') : ''}`, clientIp(c), c.get('user').id);
   return c.json(r);
 });
 
@@ -144,9 +254,27 @@ admin.post('/users/:id/role', async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE "user" SET role = ?, "superAdmin" = ?, "updatedAt" = ? WHERE id = ?').bind(level === 'user' ? 'user' : 'admin', level === 'super_admin' ? 1 : 0, nowIso(), u.id),
     c.env.DB.prepare('DELETE FROM session WHERE "userId" = ?').bind(u.id),
+    ...roleStmts(c.env, u.id, [LEVEL_ROLE[level]]),
   ]);
   await audit(c.env, actor(c), 'user.role', `${u.email} -> ${LEVEL_TEXT[level]}`, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
+});
+
+// PUT /users/:id/roles { roles: string[] } -> the access roles this person holds (one or more).
+admin.put('/users/:id/roles', async (c) => {
+  const u = await target(c); if (u instanceof Response) return u;
+  if (isSelf(c, u.id)) return c.json({ error: 'You cannot change your own roles.' }, 400);
+  if (isOwnerEmail(c.env, u.email)) return c.json({ error: 'The owner always has everything.' }, 400);
+  const b: any = await c.req.json().catch(() => ({}));
+  const ids = cleanRoleIds(b?.roles);
+  if (!ids.length) return c.json({ error: 'Choose at least one role.' }, 400);
+  const roles = await allRoles(c.env);
+  const why = checkRoleChange(c, await rolesOf(c.env, u), ids, roles);
+  if (why) return c.json({ error: why }, 403);
+  await c.env.DB.batch(roleStmts(c.env, u.id, ids));
+  await syncLogin(c.env, u.id);
+  await audit(c.env, actor(c), 'user.roles', `${u.email} -> ${ids.map((id) => roles.find((x) => x.id === id)?.name || id).join(', ')}`, clientIp(c), c.get('user').id);
+  return c.json({ ok: true, level: levelFor(ids, roles) });
 });
 
 // Link a login to a volunteer profile (or unlink it with staffId ''). A profile holds at most one login.
@@ -173,11 +301,9 @@ admin.post('/users/:id/link', async (c) => {
 // Page access for one login (owner and super admins only, enforced in worker.ts).
 // GET /access?user=<id> -> every page, which pages each role already gets, and the pages given to that login directly.
 admin.get('/access', async (c) => {
-  const rows = (await c.env.DB.prepare(`SELECT page, subject FROM page_access WHERE subject IN ('role:admin', 'role:user')`).all<{ page: string; subject: string }>()).results;
-  const byRole = (r: string) => rows.filter((x) => x.subject === `role:${r}` && PAGE_KEYS.has(x.page)).map((x) => x.page);
   const id = str(c.req.query('user'), 64);
   const direct = id ? (await c.env.DB.prepare('SELECT page FROM page_access WHERE subject = ?').bind(`user:${id}`).all<{ page: string }>()).results.map((x) => x.page).filter((k) => PAGE_KEYS.has(k)) : [];
-  return c.json({ pages: PAGES, role: { admin: byRole('admin'), user: byRole('user').filter((k) => TEAM_PAGES.has(k)) }, direct });
+  return c.json({ pages: PAGES, direct });
 });
 
 // PUT /access/:id { pages: string[] } -> replaces the pages given to that login directly (on top of what their role gets).
@@ -200,40 +326,6 @@ admin.delete('/users/:id', async (c) => {
   ]);
   await bumpRev(c.env);
   await audit(c.env, actor(c), 'user.delete', u.email, clientIp(c), c.get('user').id);
-  return c.json({ ok: true });
-});
-
-admin.get('/pages', async (c) => {
-  const rows = (await c.env.DB.prepare('SELECT page, subject FROM page_access').all<{ page: string; subject: string }>()).results;
-  const people = (await c.env.DB.prepare(`SELECT id, name, email, role, "superAdmin" FROM "user" WHERE banned = 0 ORDER BY role, name`).all<{ id: string; name: string; email: string; role: string; superAdmin: number }>()).results
-    .map((a) => ({ ...a, superAdmin: a.role === 'admin' && !!a.superAdmin, owner: isOwnerEmail(c.env, a.email) || (a.role === 'admin' && !!a.superAdmin) }));
-  const admins = people.filter((p) => p.role === 'admin');
-  const access = Object.fromEntries(PAGES.map((p) => {
-    const subs = rows.filter((r) => r.page === p.key).map((r) => r.subject);
-    const users = subs.filter((s) => s.startsWith('user:')).map((s) => s.slice(5));
-    const mode = subs.includes('role:user') && subs.includes('role:admin') ? 'all' : subs.includes('role:admin') ? 'admins' : subs.length ? 'selected' : 'owner';
-    return [p.key, { mode, users: mode === 'admins' || mode === 'all' ? [] : users }];
-  }));
-  return c.json({ pages: PAGES, access, admins, people });
-});
-
-// Body: { page, mode: 'owner' | 'admins' | 'all' | 'selected', users?: string[] }  ('all' = every login, team pages only)
-admin.put('/pages', async (c) => {
-  const b: any = await c.req.json().catch(() => null);
-  const page = str(b?.page, 40), mode = b?.mode;
-  const team = TEAM_PAGES.has(page);
-  if (!PAGE_KEYS.has(page) || !['owner', 'admins', 'selected', ...(team ? ['all'] : [])].includes(mode)) return c.json({ error: 'Bad request' }, 400);
-  const ids: string[] = mode === 'selected' && Array.isArray(b.users) ? [...new Set<string>(b.users.map((x: unknown) => str(x, 64)).filter(Boolean))].slice(0, 100) : [];
-  if (ids.length) {
-    const ok = await c.env.DB.prepare(`SELECT id FROM "user" WHERE ${team ? '1 = 1' : "role = 'admin'"} AND id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all<{ id: string }>();
-    if (ok.results.length !== ids.length) return c.json({ error: team ? 'Unknown login.' : 'Pick administrators only.' }, 400);
-  }
-  const subjects = mode === 'all' ? ['role:admin', 'role:user'] : mode === 'admins' ? ['role:admin'] : mode === 'selected' ? ids.map((i) => `user:${i}`) : [];
-  await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM page_access WHERE page = ?').bind(page),
-    ...subjects.map((sj) => c.env.DB.prepare('INSERT INTO page_access (page, subject) VALUES (?, ?)').bind(page, sj)),
-  ]);
-  await audit(c.env, actor(c), 'pages.update', `${page} -> ${mode}${ids.length ? ' (' + ids.length + ')' : ''}`, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
 });
 

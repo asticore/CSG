@@ -3,7 +3,8 @@ import type { AppEnv } from './types';
 import { actor, audit, bumpRev, clientIp, isEmail, nowIso, str } from './util';
 import { hashPassword, tempPassword } from './password';
 import { runBackup } from './backup';
-import { PAGES, PAGE_KEYS, TEAM_PAGES, fallbackRole, isOwner, isOwnerEmail, parseKeys } from './pages';
+import { mergePeople } from './people';
+import { FIXED_PAGES, PAGES, PAGE_KEYS, TEAM_PAGES, fallbackRole, isOwner, isOwnerEmail, parseKeys } from './pages';
 
 export const admin = new Hono<AppEnv>();
 
@@ -71,7 +72,7 @@ admin.post('/roles/save', async (c) => {
   if (ex?.id === 'super_admin') return c.json({ error: 'Super admin always has everything and cannot be changed.' }, 400);
   // Built-in roles keep their login type; the Volunteer role stays a volunteer role.
   const isAdmin = ex?.builtin ? !!ex.admin : !!b.admin;
-  const pages = (Array.isArray(b.pages) ? [...new Set(b.pages.map((x: unknown) => str(x, 40)))] as string[] : []).filter((k) => PAGE_KEYS.has(k) && (isAdmin || TEAM_PAGES.has(k)));
+  const pages = (Array.isArray(b.pages) ? [...new Set(b.pages.map((x: unknown) => str(x, 40)))] as string[] : []).filter((k) => PAGE_KEYS.has(k) && !FIXED_PAGES.has(k) && (isAdmin || TEAM_PAGES.has(k)));
   // Adding a power to a role (or editing a role that has one) needs the owner or a super admin, so the 'roles' permission cannot be self-escalated into more.
   if ((pages.some((k) => POWER.has(k)) || (ex && roleKeys(ex).some((k) => POWER.has(k)))) && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can give a role the access roles, Field Library, backups or Sign in as permissions.' }, 403);
   const rid = ex ? ex.id : 'r_' + crypto.randomUUID().replace(/-/g, '').slice(0, 12);
@@ -117,7 +118,7 @@ async function syncHolders(env: AppEnv['Bindings'], roleId: string) {
 /** Cleans a list of page keys for one login: known pages only, and team pages only for volunteers. */
 export function cleanPages(v: unknown, level: Level): string[] {
   if (!Array.isArray(v)) return [];
-  return [...new Set(v.map((x) => str(x, 40)))].filter((k) => PAGE_KEYS.has(k) && (level !== 'user' || TEAM_PAGES.has(k)));
+  return [...new Set(v.map((x) => str(x, 40)))].filter((k) => PAGE_KEYS.has(k) && !FIXED_PAGES.has(k) && (level !== 'user' || TEAM_PAGES.has(k)));
 }
 const pageStmts = (env: AppEnv['Bindings'], id: string, pages: string[]) => [
   env.DB.prepare('DELETE FROM page_access WHERE subject = ?').bind(`user:${id}`),
@@ -327,6 +328,16 @@ admin.delete('/users/:id', async (c) => {
   await bumpRev(c.env);
   await audit(c.env, actor(c), 'user.delete', u.email, clientIp(c), c.get('user').id);
   return c.json({ ok: true });
+});
+
+// Merge a duplicate into another person (super admins and the owner only). { keep: staffId, drop: staffId } or { keep, dropUser: loginId }.
+admin.post('/people/merge', async (c) => {
+  const b: any = await c.req.json().catch(() => ({}));
+  const u = c.get('user');
+  const r = await mergePeople(c.env, { id: u.id, owner: c.get('owner'), primaryOwner: isOwner(c.env, u) }, str(b.keep, 64), { staffId: str(b.drop, 64) || undefined, userId: str(b.dropUser, 64) || undefined });
+  if ('error' in r) return c.json({ error: r.error }, r.status as 400);
+  await audit(c.env, actor(c), 'people.merge', `${r.removed} -> ${r.kept} (${r.shifts} shift(s))`, clientIp(c), u.id);
+  return c.json({ ok: true, ...r });
 });
 
 admin.get('/audit', async (c) => {

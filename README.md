@@ -19,7 +19,10 @@ Runs on Cloudflare Workers at **https://csg.australianjews.com**.
 * Someone with the access roles power can also tick extra pages for one person under People -> **Access**.
 * There is **no public sign-up**. A person and their login are one record in **Admin -> People**: adding someone saves their details and issues their login with the roles you pick, with a one-time temporary password. They must set their own password at first sign-in.
 * Menus: **R&A** (check-in admin, events), **Protectors** (events and shifts, gate), **Admin** (People, Access roles, Reports, Hours, Reviews, Training, Settings). Each item still needs its page.
-* Training modules can be aimed at access roles, login type, volunteer type, profile tags or event roles.
+* **CSG roles** are the positions people hold in CSG (CSG head, Duty officer, SOC officers, Protectors ...). They are separate from access roles: they never change what someone can open. A person can hold several (People -> Edit), and Settings can change the list.
+* **Reporting lines**: each person can report to one or more people (People -> Edit -> Reports to). People -> Reporting lines shows the tree.
+* **Training**: everyone who signs in completes the modules meant for them; only super admins (and the owner) create and edit modules. Modules can show pictures (stored in R2 under `training/`) and video links, and can be aimed at CSG roles, access roles, login type, volunteer type, profile tags or event roles.
+* **Merge duplicates** (super admins): People -> Merge duplicates combines two records for one person. Shifts, clock-ins, event roles, training completions and reporting lines move to the kept record; if both had a login, the kept login stays with its own access roles and the other is deleted.
 
 Each person's details are a `staff` record (contact, emergency contact, tags, custom fields you define in Settings, licences, availability) linked to their login.
 

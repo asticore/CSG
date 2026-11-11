@@ -31,7 +31,7 @@ describe('page permissions (pagesFor)', () => {
   });
   it('combines role grants and per-login grants', async () => {
     const p = await pagesFor(env, user('manager', 'user'));
-    expect([...p].sort()).toEqual(['events', 'events_edit', 'gate']);
+    expect([...p].sort()).toEqual(['events', 'events_edit', 'gate', 'training']);
   });
   it('never gives a volunteer an admin-only page, whatever page_access says', async () => {
     await grant(env, 'user:vol', 'users');

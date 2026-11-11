@@ -4292,7 +4292,7 @@ function pagePicker(A, roleIds, direct) {
   if (!A) return '<p class="mut small">Loading pages...</p>';
   if (roleIds.includes('super_admin')) return '<p class="small mut">Super admins have every page and permission.</p>';
   const via = keysOfRoles(roleIds), adm = rolesAreAdmin(roleIds);
-  const list = A.pages.filter(p => adm || p.team);
+  const list = A.pages.filter(p => (adm || p.team) && !p.fixed);
   return `<div class="checks">${list.map(p => via.has(p.key)
     ? `<label title="Given by their roles"><input type="checkbox" checked disabled> ${esc(p.label)} <span class="mut small">(from role)</span></label>`
     : `<label><input type="checkbox" class="pgpick" value="${esc(p.key)}" ${direct.includes(p.key) ? 'checked' : ''}> ${esc(p.label)}</label>`).join('')}</div>`;
@@ -4312,6 +4312,31 @@ function tempModal(title, items) {
   $('#t_x', m).onclick = closeModal;
 }
 
+/* ---- CSG role types (organisational positions) and reporting lines ---- */
+// Positions people hold in CSG. Separate from access roles, which only decide which pages someone can open. Settings can change the list.
+const CSG_ROLES_DEFAULT = ['CSG head', 'Duty officer', 'Partner organisation', 'EMT leaders', 'Specialist advisors', 'SOC head', 'SOC manager', 'SOC officers', 'Planning officers', 'Logistics officers', 'Communications officers', 'Liaison officers', 'Family assistance officers', 'R&A head', 'CSG liaison officer', 'On scene coordinator', 'First aid', 'Tactical response', 'Chief warden', 'R&A officers', 'Protectors'];
+const csgRoleList = () => (Array.isArray(db.settings.csgRoles) && db.settings.csgRoles.length ? db.settings.csgRoles : CSG_ROLES_DEFAULT);
+const reportsOf = s => (s && Array.isArray(s.reportsTo) ? s.reportsTo : []).filter(id => id !== s.id && stById(id));
+const directReports = id => db.staff.filter(x => reportsOf(x).includes(id));
+/** Everyone below a person (direct and indirect), so a reporting line can never loop back on itself. */
+function below(id) { const out = new Set(), todo = [id]; while (todo.length) { const c = todo.pop(); directReports(c).forEach(x => { if (!out.has(x.id)) { out.add(x.id); todo.push(x.id); } }); } return out; }
+const orgTags = s => (s.csgRoles || []).map(r => `<span class="tag o">${esc(r)}</span>`).join(' ');
+function reportsLine(s) { const r = reportsOf(s); return r.length ? `<div class="small mut">Reports to: ${r.map(id => esc(stById(id).name)).join(', ')}</div>` : ''; }
+/** Reporting lines as an indented tree. Someone who reports to several people appears under each of them. */
+function viewOrgTree(list) {
+  const shown = new Set(list.map(r => r.s && r.s.id).filter(Boolean));
+  const tops = db.staff.filter(s => shown.has(s.id) && !reportsOf(s).length && (directReports(s.id).length || (s.csgRoles || []).length)).sort((a, b) => a.name.localeCompare(b.name));
+  const loose = db.staff.filter(s => shown.has(s.id) && !reportsOf(s).length && !directReports(s.id).length && !(s.csgRoles || []).length).sort((a, b) => a.name.localeCompare(b.name));
+  const node = (s, path) => {
+    const kids = directReports(s.id).sort((a, b) => a.name.localeCompare(b.name));
+    const others = reportsOf(s).filter(id => id !== path[path.length - 1]).map(id => stById(id).name);
+    return `<li><b>${esc(s.name)}</b> ${orgTags(s)}${others.length && path.length ? ` <span class="small mut">(also reports to ${esc(others.join(', '))})</span>` : ''}${hasPage('staff') ? ` <button class="b sm" data-act="editStaff" data-id="${esc(s.id)}">Edit</button>` : ''}
+      ${kids.length ? `<ul class="org">${kids.map(k => path.includes(k.id) ? '' : node(k, path.concat(s.id))).join('')}</ul>` : ''}</li>`;
+  };
+  return `<div class="card pad">${tops.length ? `<ul class="org top">${tops.map(s => node(s, [])).join('')}</ul>` : '<p class="mut" style="margin:0">No reporting lines yet. Open a person with <b>Edit</b> and choose who they report to.</p>'}
+    ${loose.length ? `<details style="margin-top:12px"><summary class="small mut">${loose.length} ${loose.length === 1 ? 'person has' : 'people have'} no reporting line or CSG role yet</summary><p class="small">${loose.map(s => esc(s.name)).join(', ')}</p></details>` : ''}</div>`;
+}
+
 /** One row per person: profiles (with or without a login yet) and logins that have no profile details. */
 function peopleRows() {
   const S = hasPage('staff') || canData(), L = hasPage('users');
@@ -4329,9 +4354,9 @@ function viewPeople() {
   const q = ui.q.toLowerCase(), pf = ui.pf || '';
   const all = peopleRows();
   const list = all.filter(r => {
-    if (pf === 'nologin' ? r.u : pf === 'login' ? !r.u : pf ? !(r.u && r.u.roles.includes(pf)) : false) return false;
+    if (pf.startsWith('org:') ? !(r.s && (r.s.csgRoles || []).includes(pf.slice(4))) : pf === 'nologin' ? r.u : pf === 'login' ? !r.u : pf ? !(r.u && r.u.roles.includes(pf)) : false) return false;
     const s = r.s || {};
-    return !q || (r.name + ' ' + r.email + ' ' + (s.suburb || '') + ' ' + (s.postcode || '') + ' ' + (s.phone || '') + ' ' + (s.tags || []).join(' ') + ' ' + (r.u ? r.u.roles.map(roleName).join(' ') : '')).toLowerCase().includes(q);
+    return !q || (r.name + ' ' + r.email + ' ' + (s.suburb || '') + ' ' + (s.postcode || '') + ' ' + (s.phone || '') + ' ' + (s.tags || []).join(' ') + ' ' + (s.csgRoles || []).join(' ') + ' ' + (r.u ? r.u.roles.map(roleName).join(' ') : '')).toLowerCase().includes(q);
   }).sort((a, b) => a.name.localeCompare(b.name));
   const alerts = [];
   if (S) db.staff.filter(s => s.active).forEach(s => (s.skills || []).forEach(k => { const l = licState(s, k); if (l.state === 'expired' || l.state === 'soon') alerts.push({ s, k, l }); }));
@@ -4356,7 +4381,7 @@ function viewPeople() {
       u && L && u.id === me.id ? '<span class="tag">You</span>' : '',
     ].join(' ');
     return `<tr>
-      <td><b>${esc(r.name)}</b>${s && !coords(s) ? ' <span class="tag w">no location</span>' : ''}${s && isCasual(s) ? ' <span class="tag">Casual</span>' : ''}<div class="small mut">${esc((s && s.phone) || '')} ${esc(r.email)}</div>${s ? (s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ') : ''}</td>
+      <td><b>${esc(r.name)}</b>${s && !coords(s) ? ' <span class="tag w">no location</span>' : ''}${s && isCasual(s) ? ' <span class="tag">Casual</span>' : ''}<div class="small mut">${esc((s && s.phone) || '')} ${esc(r.email)}</div>${s ? orgTags(s) + ' ' + (s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ') + reportsLine(s) : ''}</td>
       ${L ? `<td>${loginCell(r)}</td>` : `<td>${loginCell(r)}</td>`}
       ${S ? `<td>${s ? esc(s.suburb || '') + (s.postcode ? ' ' + esc(s.postcode) : '') : '<span class="mut">-</span>'}</td><td>${lic}</td><td>${s ? availTags(s) : '<span class="mut">-</span>'}</td>
       <td>${s ? `${fmtH(h)} / ${fmtH(c)}${h > c ? ' <span class="tag r">over</span>' : ''}` : '<span class="mut">-</span>'}</td>
@@ -4364,19 +4389,22 @@ function viewPeople() {
       <td style="white-space:nowrap">${acts}</td></tr>`;
   }).join('');
   const roles = (ui.roles && ui.roles.roles) || [];
-  const filt = `<select data-chg="pfilt" aria-label="Show"><option value="">Everyone</option>${L ? roles.map(r => `<option value="${esc(r.id)}" ${pf === r.id ? 'selected' : ''}>Role: ${esc(r.name)}</option>`).join('') + `<option value="nologin" ${pf === 'nologin' ? 'selected' : ''}>No login yet</option><option value="login" ${pf === 'login' ? 'selected' : ''}>Has a login</option>` : ''}</select>`;
+  const orgOpts = S || canData() ? csgRoleList().map(r => `<option value="org:${esc(r)}" ${pf === 'org:' + r ? 'selected' : ''}>CSG role: ${esc(r)}</option>`).join('') : '';
+  const filt = `<select data-chg="pfilt" aria-label="Show"><option value="">Everyone</option>${orgOpts}${L ? roles.map(r => `<option value="${esc(r.id)}" ${pf === r.id ? 'selected' : ''}>Role: ${esc(r.name)}</option>`).join('') + `<option value="nologin" ${pf === 'nologin' ? 'selected' : ''}>No login yet</option><option value="login" ${pf === 'login' ? 'selected' : ''}>Has a login</option>` : ''}</select>`;
   const audit = L && ui.showAudit ? `<h3>Activity log (latest 150)</h3><div class="card" style="overflow:auto"><table><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th><th>Detail</th><th>IP</th></tr></thead><tbody>${(ui.audit || []).map(a => `<tr><td class="small">${esc(a.ts)}</td><td class="small">${esc(a.actor || '')}</td><td class="small">${esc(a.action)}</td><td class="small">${esc(a.detail || '')}</td><td class="small">${esc(a.ip || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Loading...</td></tr>'}</tbody></table></div>` : '';
   return `<h2>People <span class="mut small">(${all.length}${S ? '; ' + db.staff.filter(s => s.active).length + ' active' : ''})</span></h2>
     <div class="bar"><input id="q" placeholder="Search name, email, suburb, tag, role" value="${esc(ui.q)}">${filt}
       ${S ? '<button class="b p" data-act="editStaff">+ Add person</button>' : L ? '<button class="b p" data-act="uadd">+ Add person</button>' : ''}
       ${L && S ? `<button class="b" data-act="ubulk" ${noLogin ? '' : 'disabled'} title="Issue a login (Volunteer role) to everyone who has an email but no login yet">Issue logins to ${noLogin} ${noLogin === 1 ? 'person' : 'people'}</button>` : ''}
       ${S ? '<label class="b">Import CSV<input type="file" id="csvin" accept=".csv" hidden></label><button class="b" data-act="staffCsv">Export CSV</button>' : ''}
-      ${L ? `<button class="b" data-act="uaudit">${ui.showAudit ? 'Hide' : 'Show'} activity log</button>` : ''}</div>
+      ${L ? `<button class="b" data-act="uaudit">${ui.showAudit ? 'Hide' : 'Show'} activity log</button>` : ''}
+      ${S && me.owner ? '<button class="b" data-act="pmerge" title="Combine two records for the same person (super admins only)">Merge duplicates</button>' : ''}
+      ${S ? `<span class="seg" role="group" aria-label="View"><button class="${ui.pview !== 'tree' ? 'on' : ''}" data-act="pview" data-v="list" aria-pressed="${ui.pview !== 'tree'}">List</button><button class="${ui.pview === 'tree' ? 'on' : ''}" data-act="pview" data-v="tree" aria-pressed="${ui.pview === 'tree'}">Reporting lines</button></span>` : ''}</div>
     ${alerts.length ? `<div class="card" style="margin-bottom:12px;padding:10px 14px"><div class="bar" style="margin-bottom:6px"><b>Licence alerts</b>${nExp ? `<span class="tag r">${nExp} expired</span>` : ''}${nSoon ? `<span class="tag w">${nSoon} expiring within 30 days</span>` : ''}</div>
       ${alerts.map(a => `<div class="small"><span class="tag ${a.l.state === 'expired' ? 'r' : 'w'}">${a.l.state === 'expired' ? 'Expired' : 'Expiring'} ${fmtDMY(a.l.exp)}</span> <b>${esc(a.s.name)}</b> - ${esc(a.k)}</div>`).join('')}</div>` : ''}
-    <div class="card" style="overflow:auto"><table><thead><tr><th>Name</th><th>${L ? 'Roles and login' : 'Login'}</th>${S ? `<th>Suburb</th><th>Licences / qualifications (expiry)</th><th>Availability</th><th>Hours (${esc(fmtDate(ui.week))} week)</th><th>Status</th>` : ''}<th></th></tr></thead>
-    <tbody>${rows || `<tr><td colspan="${S ? 8 : 3}" class="mut">No people${q || pf ? ' match' : ' yet'}.</td></tr>`}</tbody></table></div>
-    <p class="small mut">Each person is one record: their details and their login. Everyone signs in at <b>${esc(location.origin)}/login</b> and gets the pages of every role they hold${hasPage('roles') ? ' (plus any extra pages you tick under <b>Access</b>)' : ''}. Roles are set up in <b>Admin &rarr; Access roles</b>. To remove someone but keep their history, add an <b>Inactive</b> date in Edit. CSV import columns: Name, Suburb, Phone, Email (optional: Type = Casual, Rate, Joined as dd/mm/yyyy).</p>${audit}`;
+    ${S && ui.pview === 'tree' ? viewOrgTree(list) : `<div class="card" style="overflow:auto"><table><thead><tr><th>Name</th><th>${L ? 'Access roles and login' : 'Login'}</th>${S ? `<th>Suburb</th><th>Licences / qualifications (expiry)</th><th>Availability</th><th>Hours (${esc(fmtDate(ui.week))} week)</th><th>Status</th>` : ''}<th></th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="${S ? 8 : 3}" class="mut">No people${q || pf ? ' match' : ' yet'}.</td></tr>`}</tbody></table></div>`}
+    <p class="small mut">Each person is one record: their details and their login. Everyone signs in at <b>${esc(location.origin)}/login</b> and gets the pages of every role they hold${hasPage('roles') ? ' (plus any extra pages you tick under <b>Access</b>)' : ''}. Access roles are set up in <b>Admin &rarr; Access roles</b>. <b>CSG roles</b> (outlined tags, e.g. Duty officer) are the positions people hold in CSG; they do not change what anyone can open, and training can be aimed at them. To remove someone but keep their history, add an <b>Inactive</b> date in Edit. CSV import columns: Name, Suburb, Phone, Email (optional: Type = Casual, Rate, Joined as dd/mm/yyyy).</p>${audit}`;
 }
 
 // Add a person without profile details (only for someone who can issue logins but not edit profiles).
@@ -4495,6 +4523,70 @@ async function addDetailsFor(userId) {
   catch (e) { alert(e.message); }
 }
 
+/* ---- Merge duplicate people (super admins) ---- */
+const normName = n => String(n || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean);
+function likelySame(a, b) {
+  if (a.email && b.email && a.email.toLowerCase() === b.email.toLowerCase()) return true;
+  const pa = String(a.phone || '').replace(/\D/g, ''), pb = String(b.phone || '').replace(/\D/g, '');
+  if (pa.length >= 8 && pa === pb) return true;
+  const x = normName(a.name), y = normName(b.name);
+  return x.length > 0 && y.length > 0 && x[0] === y[0] && x[x.length - 1] === y[y.length - 1];
+}
+async function mergeModal(keepId) {
+  try { await flushSave(); } catch (e) { return alert(e.message); }
+  if (hasPage('users') && !ui.users) await loadUsers();
+  const users = ui.users || [];
+  // Choices: every person record, plus logins that have no person record yet ("u:<login id>").
+  const opts = db.staff.map(x => ({ v: x.id, s: x, u: users.find(u => u.staffId === x.id) || null, name: x.name, email: x.email || '', phone: x.phone || '' }))
+    .concat(users.filter(u => !u.staffId || !stById(u.staffId)).map(u => ({ v: 'u:' + u.id, s: null, u, name: u.name, email: u.email, phone: '' })))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  let K = keepId || '', D = '';
+  const guessD = () => { const k = opts.find(o => o.v === K); const g = k && opts.find(o => o.v !== K && likelySame(o, k)); D = g ? g.v : ''; };
+  if (K) guessD();
+  const m = modal(`<h2>Merge duplicate people</h2>
+    <p class="small mut" style="margin-top:0">Use this when one person has two records. The record you keep wins wherever it has a value; the duplicate fills any gaps. Shifts, hours, clock-ins, event roles, training completions and reporting lines all move to the kept record, then the duplicate is removed.</p>
+    <div class="grid2"><label>Keep<select id="mg_k"></select></label><label>Duplicate to merge in and remove<select id="mg_d"></select></label></div>
+    <div class="bar" style="margin-top:6px"><button type="button" class="b sm" id="mg_sw">Swap</button></div>
+    <div id="mg_cmp" style="overflow:auto;margin-top:8px"></div>
+    <div class="acts"><button class="b" id="mg_x">Cancel</button><button class="b p" id="mg_ok">Merge</button></div>`, true);
+  const label = o => `${o.name}${o.email ? ' (' + o.email + ')' : ''}${o.s ? '' : ' - login only'}`;
+  const info = o => {
+    if (!o) return '<span class="mut">-</span>';
+    const n = o.s ? db.shifts.filter(x => x.staffId === o.s.id).length : 0;
+    return `<b>${esc(o.name)}</b><div class="small">${esc(o.email || 'no email')}${o.phone ? ' &middot; ' + esc(o.phone) : ''}</div>
+      <div class="small">${o.u ? `Login: ${(o.u.owner ? ['Owner'] : o.u.roles.map(roleName)).map(esc).join(', ')}${o.u.lastSignIn ? ', last sign-in ' + esc(dmy(o.u.lastSignIn)) : ''}` : 'No login'}</div>
+      <div class="small">${o.s ? `${n} shift${n === 1 ? '' : 's'}${o.s.joined ? ' &middot; joined ' + esc(fmtDMY(o.s.joined)) : ''}` : 'No details or shifts'}</div>${o.s ? orgTags(o.s) : ''}`;
+  };
+  const paint = () => {
+    const keepOpts = opts.filter(o => o.s); // the kept one must be a person record
+    $('#mg_k', m).innerHTML = '<option value="">Choose...</option>' + keepOpts.map(o => `<option value="${esc(o.v)}" ${o.v === K ? 'selected' : ''}>${esc(label(o))}</option>`).join('');
+    const k = opts.find(o => o.v === K);
+    const rest = opts.filter(o => o.v !== K).sort((a, b) => (k ? (likelySame(b, k) - likelySame(a, k)) : 0) || a.name.localeCompare(b.name));
+    $('#mg_d', m).innerHTML = '<option value="">Choose...</option>' + rest.map(o => `<option value="${esc(o.v)}" ${o.v === D ? 'selected' : ''}>${k && likelySame(o, k) ? '\u2605 ' : ''}${esc(label(o))}</option>`).join('');
+    const d = opts.find(o => o.v === D);
+    const both = k && d && k.u && d.u;
+    $('#mg_cmp', m).innerHTML = `<table class="mrg"><thead><tr><th>Keep</th><th>Merge in, then remove</th></tr></thead><tbody><tr><td>${info(k)}</td><td>${info(d)}</td></tr></tbody></table>
+      ${both ? `<p class="note small">Both have a login. <b>${esc(k.name)}</b>'s login (${esc(k.u.email)}) is kept with its own access roles; the other login (${esc(d.u.email)}) is deleted after its history moves across.</p>` : k && d && d.u && !k.u ? `<p class="note small">The kept record takes over the login ${esc(d.u.email)}.</p>` : ''}
+      <p class="small mut">\u2605 = looks like the same person (same email, phone or first and last name).</p>`;
+    $('#mg_sw', m).disabled = !(k && d && d.s);
+  };
+  paint();
+  $('#mg_k', m).onchange = e => { K = e.target.value; if (!D || D === K) guessD(); paint(); };
+  $('#mg_d', m).onchange = e => { D = e.target.value; paint(); };
+  $('#mg_sw', m).onclick = () => { const t = K; K = D; D = t; paint(); };
+  $('#mg_x', m).onclick = closeModal;
+  $('#mg_ok', m).onclick = async () => {
+    const k = opts.find(o => o.v === K), d = opts.find(o => o.v === D);
+    if (!k || !d) return alert('Choose the record to keep and the duplicate.');
+    if (!confirm(`Merge "${d.name}" into "${k.name}"?\n\n"${d.name}" is removed and everything they have moves to "${k.name}". This cannot be undone (download a backup first if unsure).`)) return;
+    try {
+      const r = await api('POST', '/api/admin/people/merge', d.s ? { keep: k.s.id, drop: d.s.id } : { keep: k.s.id, dropUser: d.u.id });
+      closeModal(); await loadAll(true); ui.users = null; ui.roles = undefined; render();
+      toast(`Merged into ${k.name}${r.shifts ? ` (${r.shifts} shift${r.shifts === 1 ? '' : 's'} moved)` : ''}`);
+    } catch (e) { alert(e.message); }
+  };
+}
+
 /* ---- Admin -> Access roles ---- */
 function viewRoles() {
   if (ui.roles === undefined) { ui.roles = null; loadRoles(); }
@@ -4504,7 +4596,7 @@ function viewRoles() {
   const label = k => (R.pages.find(p => p.key === k) || { label: k }).label;
   const rows = R.roles.map(r => `<tr><td><b>${esc(r.name)}</b>${r.builtin ? ' <span class="tag">built-in</span>' : ''}<div class="small mut">${esc(r.description || '')}</div></td>
     <td><span class="tag ${r.admin ? 'g' : ''}">${r.admin ? 'Admin' : 'Volunteer'}</span></td><td>${r.members}</td>
-    <td class="small">${r.pages.includes('*') ? '<b>Everything</b>' : r.pages.map(k => `<span class="tag ${R.pages.find(p => p.key === k && p.perm) ? 'w' : ''}">${esc(label(k).split(':')[0].split(' (')[0])}</span>`).join(' ') || '<span class="mut">No pages</span>'}</td>
+    <td class="small">${r.pages.includes('*') ? '<b>Everything</b>' : r.pages.filter(k => !R.pages.some(p => p.key === k && p.fixed)).map(k => `<span class="tag ${R.pages.find(p => p.key === k && p.perm) ? 'w' : ''}">${esc(label(k).split(':')[0].split(' (')[0])}</span>`).join(' ') || '<span class="mut">No pages</span>'}</td>
     <td style="white-space:nowrap">${R.can_edit && r.id !== 'super_admin' ? `<button class="b sm" data-act="roleedit" data-id="${esc(r.id)}">Edit</button>${r.builtin ? '' : ` <button class="b sm d" data-act="roledel" data-id="${esc(r.id)}">Delete</button>`}` : ''}</td></tr>`).join('');
   return `<h2>Access roles</h2>
     <div class="bar">${R.can_edit ? '<button class="b p" data-act="roleedit">+ New role</button>' : ''}<span class="sp"></span><button class="b" data-act="tab" data-tab="people">Give people roles in People</button></div>
@@ -4525,7 +4617,7 @@ function roleEdit(id) {
   const paint = () => {
     const sel = cur();
     const box = p => { const off = (!adm && !p.team) || (p.perm && !me.owner); return `<label ${off ? `title="${!adm && !p.team ? 'Admin roles only' : 'Only the owner or a super admin can give this'}"` : ''}><input type="checkbox" class="rpick" value="${esc(p.key)}" ${sel.includes(p.key) && !(!adm && !p.team) ? 'checked' : ''} ${off ? 'disabled' : ''}> ${esc(p.label)}</label>`; };
-    $('#r_p', m).innerHTML = `<div class="checks">${R.pages.filter(p => !p.perm).map(box).join('')}</div>`;
+    $('#r_p', m).innerHTML = `<div class="checks">${R.pages.filter(p => !p.perm && !p.fixed).map(box).join('')}</div><p class="small mut" style="margin:6px 0 0">Training is not set here: everyone can complete the modules meant for them, and only super admins can create modules.</p>`;
     $('#r_q', m).innerHTML = `<div class="checks">${R.pages.filter(p => p.perm).map(box).join('')}</div>`;
   };
   paint();
@@ -5282,8 +5374,10 @@ const DEMO_STAFF = [
 ];
 function editStaff(id) {
   const o = id ? stById(id) : null;
-  const s = o ? { ...o, history: (o.history || []).map(x => ({ ...x })), skills: [...(o.skills || [])], wk: { ...(o.wk || {}) }, expiry: { ...(o.expiry || {}) }, postcode: o.postcode || '', tags: [...(o.tags || [])], emergency: { name: '', phone: '', relation: '', ...(o.emergency || {}) }, custom: { ...(o.custom || {}) } } : { name: '', suburb: '', postcode: '', phone: '', email: '', active: true, capOverride: '', skills: [], expiry: {}, wk: {}, notes: '', type: 'Volunteer', rate: '', joined: TODAY(), history: [], tags: [], emergency: { name: '', phone: '', relation: '' }, custom: {}, preferredName: '', address: '' };
+  const s = o ? { ...o, history: (o.history || []).map(x => ({ ...x })), skills: [...(o.skills || [])], wk: { ...(o.wk || {}) }, expiry: { ...(o.expiry || {}) }, postcode: o.postcode || '', tags: [...(o.tags || [])], csgRoles: [...(o.csgRoles || [])], reportsTo: reportsOf(o), emergency: { name: '', phone: '', relation: '', ...(o.emergency || {}) }, custom: { ...(o.custom || {}) } } : { name: '', suburb: '', postcode: '', phone: '', email: '', active: true, capOverride: '', skills: [], expiry: {}, wk: {}, notes: '', type: 'Volunteer', rate: '', joined: TODAY(), history: [], tags: [], emergency: { name: '', phone: '', relation: '' }, custom: {}, preferredName: '', address: '', csgRoles: [], reportsTo: [] };
   const sts = sortedShiftTypes();
+  let RT = [...s.reportsTo];
+  const roleOpts = csgRoleList().concat(s.csgRoles.filter(r => !csgRoleList().includes(r)));
   let H = s.history.map(x => ({ ...x }));
   const canLogin = hasPage('users');
   if (canLogin && !o && !ui.roles) loadRoles().then(() => { const el = $('#f_roles'); if (el) el.innerHTML = rolePicker(['volunteer'], 'f_role'); });
@@ -5300,6 +5394,11 @@ function editStaff(id) {
     <div class="full fld">Tags - comma separated, to group and find people (e.g. Driver, Team leader, Hebrew speaker)
       <input id="f_tags" value="${esc(s.tags.join(', '))}" autocomplete="off">
       ${(db.settings.profileTags || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${db.settings.profileTags.map(t => `<button type="button" class="b sm" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>` : ''}</div>
+    <div class="full fld">CSG roles - the positions they hold in CSG (tick all that apply). These do not change which pages they can open.
+      <div class="checks" style="margin-top:4px">${roleOpts.map(r => `<label><input type="checkbox" class="orgpick" value="${esc(r)}" ${s.csgRoles.includes(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
+    <div class="full fld">Reports to - one or more people
+      <div id="rt_list" style="margin:4px 0"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><select id="rt_add" aria-label="Add someone they report to" style="min-width:220px"></select><button type="button" class="b sm" id="rt_ok">+ Add</button></div></div>
     ${(db.settings.profileFields || []).map(f => `<label>${esc(f.label)}<input data-cf="${esc(f.id)}" value="${esc((s.custom || {})[f.id] || '')}"></label>`).join('')}
     <label>Type<select id="f_type"><option ${s.type !== 'Casual' ? 'selected' : ''}>Volunteer</option><option ${s.type === 'Casual' ? 'selected' : ''}>Casual</option></select></label>
     <label>Hourly rate $ (casual only; blank = default ${money(+db.settings.casualRate || 0)})<input id="f_rate" type="number" min="0" step="0.5" value="${esc(s.rate)}"></label>
@@ -5320,8 +5419,19 @@ function editStaff(id) {
         : o.userId ? '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px"><span class="tag g">Has a login</span>' + (canLogin ? '<button type="button" class="b sm" id="lg_reset">Reset password</button><button type="button" class="b sm" id="lg_open">Roles and access</button>' : '') + '</div>'
         : `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px"><span class="tag w">No login yet</span>${canLogin ? '<button type="button" class="b sm p" id="lg_new">Issue login</button>' : ''}</div>`}</div>
     <label class="full">Notes (admins only - volunteers never see these)<textarea id="f_notes" rows="2">${esc(s.notes)}</textarea></label></div>
-    <div class="acts">${o ? '<button class="b d l" id="f_del">Delete</button>' : ''}<button class="b" id="f_x">Cancel</button><button class="b p" id="f_ok">Save</button></div>`);
+    <div class="acts">${o ? '<button class="b d l" id="f_del">Delete</button>' : ''}${o && me.owner ? '<button class="b" id="f_merge" title="This person has two records: combine them into this one">Merge with a duplicate</button>' : ''}<button class="b" id="f_x">Cancel</button><button class="b p" id="f_ok">Save</button></div>`);
   wireSuburb(m);
+  // Reporting lines: anyone except themselves and the people who (directly or not) report to them.
+  const paintRT = () => {
+    $('#rt_list', m).innerHTML = RT.map(id => `<span class="tag">${esc(stById(id).name)} <button type="button" class="lnk" data-rtdel="${esc(id)}" aria-label="Remove ${esc(stById(id).name)}">&times;</button></span>`).join(' ') || '<span class="mut small">Nobody yet.</span>';
+    const no = o ? below(o.id) : new Set();
+    const opts = db.staff.filter(x => (!o || x.id !== o.id) && !RT.includes(x.id) && !no.has(x.id)).sort((a, b) => a.name.localeCompare(b.name));
+    $('#rt_add', m).innerHTML = '<option value="">Choose a person...</option>' + opts.map(x => `<option value="${esc(x.id)}">${esc(x.name)}${(x.csgRoles || []).length ? ' - ' + esc(x.csgRoles.join(', ')) : ''}</option>`).join('');
+  };
+  paintRT();
+  $('#rt_ok', m).onclick = () => { const v = $('#rt_add', m).value; if (v && !RT.includes(v)) { RT.push(v); paintRT(); } };
+  $('#rt_list', m).addEventListener('click', e => { const b = e.target.closest('[data-rtdel]'); if (b) { RT = RT.filter(x => x !== b.dataset.rtdel); paintRT(); } });
+  if ($('#f_merge', m)) $('#f_merge', m).onclick = () => { closeModal(); mergeModal(o.id); };
   m.querySelectorAll('[data-addtag]').forEach(b => b.onclick = () => { const i = $('#f_tags', m), cur = i.value.split(',').map(x => x.trim()).filter(Boolean); if (!cur.some(x => x.toLowerCase() === b.dataset.addtag.toLowerCase())) cur.push(b.dataset.addtag); i.value = cur.join(', '); });
   if (o && $('#lg_new', m)) $('#lg_new', m).onclick = () => staffLoginBtn(o, m);
   if (o && $('#lg_reset', m)) $('#lg_reset', m).onclick = () => staffResetBtn(o);
@@ -5344,6 +5454,7 @@ function editStaff(id) {
     const n = db.shifts.filter(x => x.staffId === o.id).length;
     if (!confirm(`Delete ${o.name} completely${n ? ` and their ${n} shift record(s)` : ''}? This cannot be undone.\n(Tip: set to Inactive instead to keep history.)`)) return;
     db.staff = db.staff.filter(x => x.id !== o.id); db.shifts = db.shifts.filter(x => x.staffId !== o.id);
+    db.staff.forEach(x => { if ((x.reportsTo || []).includes(o.id)) x.reportsTo = x.reportsTo.filter(y => y !== o.id); });
     save(); closeModal(); render(); toast('Volunteer deleted');
   };
   $('#f_ok', m).onclick = () => {
@@ -5374,7 +5485,8 @@ function editStaff(id) {
       wk: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map(d => [d, { am: m.querySelector(`[data-wk="${d}-am"]`).checked, pm: m.querySelector(`[data-wk="${d}-pm"]`).checked }])),
       notes: $('#f_notes', m).value.trim(),
       preferredName: $('#f_pref', m).value.trim(), address: $('#f_addr', m).value.trim(),
-      emergency: { name: $('#f_en', m).value.trim(), phone: $('#f_ep', m).value.trim(), relation: $('#f_er', m).value.trim() }, tags, custom
+      emergency: { name: $('#f_en', m).value.trim(), phone: $('#f_ep', m).value.trim(), relation: $('#f_er', m).value.trim() }, tags, custom,
+      csgRoles: [...m.querySelectorAll('.orgpick:checked')].map(i => i.value), reportsTo: RT.filter(id => stById(id))
     });
     const issue = !o && canLogin && $('#f_issue', m) && $('#f_issue', m).checked, roles = issue ? pickedRoles(m, 'f_role') : [];
     if (issue && !rec.email) return alert('Add an email address to issue their login, or untick "Issue their login now".');
@@ -5720,6 +5832,7 @@ function viewSettings() {
     <label>Licences / qualifications list (comma separated) - these appear on volunteers and facilities<input data-chg="skills" value="${esc(st.skills.join(', '))}"></label>
     <label>Profile tags (comma separated) - quick tags you can attach to people, e.g. Driver, Team leader<input data-chg="ptags" value="${esc((st.profileTags || []).join(', '))}"></label>
     <label>Extra profile fields (comma separated) - e.g. T-shirt size, Dietary needs, Languages<input data-chg="pfields" value="${esc((st.profileFields || []).map(f => f.label).join(', '))}"></label>
+    <label class="full">CSG roles (comma separated) - the positions people hold in CSG, ticked on each person and used to aim training. Blank = the standard list.<input data-chg="csgroles" value="${esc(csgRoleList().join(', '))}"></label>
   </div><p class="small mut">Travel time is an estimate from straight-line distance between suburb centres, not live traffic. A person's own cap (on their Edit screen) overrides these defaults.</p></div>
   <h3>Weekly shift types (repeat every week)</h3>
   <div class="card" style="margin-bottom:14px"><table><thead><tr><th>Name</th><th>Day</th><th>Start</th><th>End</th><th>Hours</th><th>Runs at</th><th>Needed per facility</th><th></th></tr></thead><tbody>${rec.map(typeRow).join('')}</tbody></table></div>
@@ -5817,7 +5930,7 @@ function viewTraining() {
   const card = (m, mi) => {
     const at = T.completed[m.id], sel = ui.trnSel[m.id] || { a: [], read: false }, res = ui.trnRes[m.id];
     const paras = trnBody(m.body);
-    const vid = /^https:\/\//.test(m.video_url || '') ? `<p><a href="${esc(m.video_url)}" target="_blank" rel="noopener noreferrer">&#9654; Watch the video (opens in a new tab)</a></p>` : '';
+    const vid = trnMedia(m.media);
     let act = '';
     if (!at && m.quiz.length) {
       act = '<h4 style="margin:14px 0 6px">Quiz</h4>' + m.quiz.map((q, i) => `<fieldset class="tq ${res && res.wrong.includes(i) ? 'wrong' : ''}"><legend>${i + 1}. ${esc(q.q)}</legend>${q.options.map((o, oi) => `<label><input type="radio" name="tq_${mi}_${i}" data-chg="trnans" data-m="${esc(m.id)}" data-q="${i}" value="${oi}" ${sel.a[i] === oi ? 'checked' : ''}> ${esc(o)}</label>`).join('')}</fieldset>`).join('')
@@ -5828,6 +5941,14 @@ function viewTraining() {
     return `<div class="card pad" style="margin-bottom:14px"><div class="bar" style="margin-bottom:8px"><h3 style="margin:0;flex:1 1 auto">${esc(m.title)}</h3>${at ? `<span class="tag g">Completed ${esc(dmy(at))}</span>` : '<span class="tag">Not started</span>'}</div>${paras}${vid}${act}</div>`;
   };
   return `<h2>Training</h2><p class="mut">${done} of ${T.modules.length} complete</p>${T.modules.map(card).join('') || '<div class="card pad"><p class="mut" style="margin:0">There is no training to complete right now.</p></div>'}`;
+}
+// Pictures and video links shown under a module's text, in the order the creator set.
+const trnImg = key => '/api/training/image/' + encodeURIComponent(String(key).split('/').pop());
+const vidHost = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+function trnMedia(list) {
+  return (list || []).map(x => x.kind === 'image'
+    ? `<figure class="tmedia"><img src="${esc(trnImg(x.key))}" alt="${esc(x.caption || 'Training picture')}" loading="lazy">${x.caption ? `<figcaption>${esc(x.caption)}</figcaption>` : ''}</figure>`
+    : /^https:\/\//.test(x.url || '') ? `<p class="tmedia"><a class="b" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">&#9654; ${esc(x.caption || 'Watch the video')}</a> <span class="small mut">${esc(vidHost(x.url))}, opens in a new tab</span></p>` : '').join('');
 }
 // Module text: blank line = new block; a block starting "## " is a heading; a block of "- " lines is a bullet list.
 function trnBody(body) {
@@ -5857,6 +5978,7 @@ async function trnSubmit(id) {
 const isForP = (m, p) => !(m.audience || []).length || m.audience.some(a => (p.targets || []).includes(a.toLowerCase()));
 function audLabel(a, G) {
   const [k, ...rest] = a.split(':'), v = rest.join(':');
+  if (k === 'org') return 'CSG role: ' + v;
   if (k === 'role') return v === 'admin' ? 'Admin logins' : 'Volunteer logins';
   if (k === 'arole') return 'Role: ' + (((G && G.access_roles) || []).find(r => r.id === v) || { name: v }).name;
   if (k === 'type') return v;
@@ -5880,31 +6002,38 @@ function viewTrainingAdmin() {
       ${T.modules.map(m => { const at = comp.get(p.id + '|' + m.id); if (!at && !isForP(m, p)) return '<td><span class="mut small" title="Not meant for this person">n/a</span></td>'; return `<td style="white-space:nowrap">${at ? `<button class="b sm" data-act="tareset" data-m="${esc(m.id)}" data-u="${esc(p.id)}" title="Completed ${esc(dmy(at))} - click to reset">&#10003; ${esc(dmy(at))}</button>` : '<span class="mut">&mdash;</span>'}</td>`; }).join('')}
       <td style="white-space:nowrap"><b>${n}/${mine.length}</b></td></tr>`;
   }).join('');
-  const mods = T.modules.map(m => `<tr><td>${esc(m.sort)}</td><td><b>${esc(m.title)}</b></td><td class="small">${esc(audText(m, T.groups))}</td><td>${m.quiz.length ? m.quiz.length + ' question' + (m.quiz.length === 1 ? '' : 's') : '<span class="mut">read only</span>'}</td><td><span class="tag ${m.active ? 'g' : ''}">${m.active ? 'Active' : 'Hidden'}</span></td>
+  const mods = T.modules.map(m => `<tr><td>${esc(m.sort)}</td><td><b>${esc(m.title)}</b></td><td class="small">${esc(audText(m, T.groups))}</td><td>${m.quiz.length ? m.quiz.length + ' question' + (m.quiz.length === 1 ? '' : 's') : '<span class="mut">read only</span>'}${(m.media || []).length ? `<div class="small mut">${m.media.filter(x => x.kind === 'image').length} picture(s), ${m.media.filter(x => x.kind === 'video').length} video(s)</div>` : ''}</td><td><span class="tag ${m.active ? 'g' : ''}">${m.active ? 'Active' : 'Hidden'}</span></td>
     <td style="white-space:nowrap"><button class="b sm" data-act="taedit" data-id="${esc(m.id)}">Edit</button> <button class="b sm d" data-act="tadel" data-id="${esc(m.id)}">Delete</button></td></tr>`).join('');
   return `<h2>Training (manage)</h2>
+  <p class="small mut" style="margin-top:-4px">Only super admins can create and edit modules. Everyone who signs in sees the modules meant for them under <b>Training</b> and can complete them. Aim a module at CSG roles (e.g. Duty officer) when you add it; leave it unticked for everyone.</p>
   <div class="bar"><b>Progress</b><select data-chg="taf" aria-label="Show"><option value="all" ${flt === 'all' ? 'selected' : ''}>Everyone</option><option value="user" ${flt === 'user' ? 'selected' : ''}>Volunteers</option><option value="admin" ${flt === 'admin' ? 'selected' : ''}>Administrators</option></select></div>
-  <div class="card"><table><thead><tr><th>Person</th><th>Access</th>${T.modules.map(m => `<th>${esc(m.title)}${m.active ? '' : ' (hidden)'}</th>`).join('')}<th>Done</th></tr></thead><tbody>${rows || `<tr><td colspan="${T.modules.length + 3}" class="mut">No people to show.</td></tr>`}</tbody></table></div>
+  <div class="card"><table><thead><tr><th>Person</th><th>Login type</th>${T.modules.map(m => `<th>${esc(m.title)}${m.active ? '' : ' (hidden)'}</th>`).join('')}<th>Done</th></tr></thead><tbody>${rows || `<tr><td colspan="${T.modules.length + 3}" class="mut">No people to show.</td></tr>`}</tbody></table></div>
   <p class="small mut">Click a date to reset someone's completion (for example after you change a module). Done counts the active modules meant for that person; n/a = the module is for other groups.</p>
   <div class="bar" style="margin-top:18px"><h3 style="margin:0">Modules</h3><span class="sp"></span><button class="b" data-act="tastarter" title="Adds the gate team, screening and R&amp;A modules. Modules you already have are not changed.">Add role starter modules</button> <button class="b p" data-act="taedit">+ Add module</button></div>
   <div class="card"><table><thead><tr><th>Order</th><th>Title</th><th>For</th><th>Quiz</th><th>Status</th><th></th></tr></thead><tbody>${mods || '<tr><td colspan="6" class="mut">No modules yet.</td></tr>'}</tbody></table></div>`;
 }
 function audPicker(cur, G) {
-  G = G || { access_roles: [], types: [], tags: [], event_roles: [] };
+  G = Object.assign({ csg_roles: [], access_roles: [], types: [], tags: [], event_roles: [] }, G || {});
   const has = v => cur.some(a => a.toLowerCase() === v.toLowerCase());
-  const box = v => `<label><input type="checkbox" class="audpick" value="${esc(v)}" ${has(v) ? 'checked' : ''}> ${esc(audLabel(v, G).replace(/^(Role|Tag|Event): /, ''))}</label>`;
+  const box = v => `<label><input type="checkbox" class="audpick" value="${esc(v)}" ${has(v) ? 'checked' : ''}> ${esc(audLabel(v, G).replace(/^(CSG role|Role|Tag|Event): /, ''))}</label>`;
   const grp = (t, vals) => vals.length ? `<div class="small mut" style="margin:8px 0 2px">${t}</div><div class="checks">${vals.map(box).join('')}</div>` : '';
-  const extra = cur.filter(a => ![...G.access_roles.map(r => 'arole:' + r.id), 'role:admin', 'role:user', ...G.types.map(t => 'type:' + t), ...G.tags.map(t => 'tag:' + t), ...G.event_roles.map(r => 'event:' + r)].some(v => v.toLowerCase() === a.toLowerCase()));
-  return grp('Access roles', G.access_roles.map(r => 'arole:' + r.id)) + grp('Login type', ['role:user', 'role:admin']) + grp('Volunteer type', G.types.map(t => 'type:' + t))
-    + grp('Profile tags', G.tags.map(t => 'tag:' + t)) + grp('Event roles (anyone ever given this role on an event)', G.event_roles.map(r => 'event:' + r)) + grp('Other', extra);
+  const extra = cur.filter(a => ![...G.csg_roles.map(r => 'org:' + r), ...G.access_roles.map(r => 'arole:' + r.id), 'role:admin', 'role:user', ...G.types.map(t => 'type:' + t), ...G.tags.map(t => 'tag:' + t), ...G.event_roles.map(r => 'event:' + r)].some(v => v.toLowerCase() === a.toLowerCase()));
+  return grp('CSG roles (the positions people hold, set on each person in People)', G.csg_roles.map(r => 'org:' + r))
+    + `<details style="margin-top:8px" ${cur.some(a => !/^org:/i.test(a)) ? 'open' : ''}><summary class="small mut">More groups: access roles, login type, volunteer type, tags, event roles</summary>`
+    + grp('Access roles', G.access_roles.map(r => 'arole:' + r.id)) + grp('Login type', ['role:user', 'role:admin']) + grp('Volunteer type', G.types.map(t => 'type:' + t))
+    + grp('Profile tags', G.tags.map(t => 'tag:' + t)) + grp('Event roles (anyone ever given this role on an event)', G.event_roles.map(r => 'event:' + r)) + '</details>' + grp('Other', extra);
 }
 function taEdit(id) {
   const ex = id ? ui.ta.modules.find(x => x.id === id) : null;
   const Q = ex ? JSON.parse(JSON.stringify(ex.quiz)) : [];
+  const MD = ex ? JSON.parse(JSON.stringify(ex.media || [])) : [];
   const m = modal(`<h2>${ex ? 'Edit' : 'Add'} training module</h2>
     <div class="grid2"><label class="full">Title<input id="tm_t" maxlength="120" value="${esc(ex ? ex.title : '')}"></label>
     <label class="full">Content (blank line between paragraphs; start a line with ## for a heading, - for a bullet)<textarea id="tm_b" rows="8" maxlength="20000">${esc(ex ? ex.body : '')}</textarea></label>
-    <label class="full">Video link (optional, must start with https://)<input id="tm_v" maxlength="500" value="${esc(ex && ex.video_url ? ex.video_url : '')}"></label>
+    <div class="full fld">Pictures and videos - shown under the text, in this order
+      <div id="tm_md" style="margin-top:4px"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><label class="b sm">+ Add picture<input type="file" id="tm_img" accept="image/png,image/jpeg,image/webp" hidden></label><button type="button" class="b sm" data-k="addv">+ Add video link</button><span id="tm_up" class="small mut"></span></div>
+      <div class="small mut" style="margin-top:4px">Pictures: PNG, JPEG or WebP up to 5 MB. Videos: paste a link (YouTube, Vimeo, Google Drive ...) starting with https://</div></div>
     <label>Order (lowest first)<input id="tm_s" type="number" value="${esc(ex ? ex.sort : (ui.ta.modules.length + 1))}"></label>
     <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:14px;justify-content:flex-start"><input type="checkbox" id="tm_a" ${!ex || ex.active ? 'checked' : ''}> Active (people can see it)</label>
     <div class="full fld">Who is it for? Leave everything unticked for everyone; otherwise anyone in at least one ticked group sees it.${audPicker(ex ? ex.audience || [] : [], ui.ta.groups)}</div></div>
@@ -5916,7 +6045,36 @@ function taEdit(id) {
       ${q.options.map((o, oi) => `<div class="optrow"><input type="radio" name="ans_${i}" data-k="ans" data-qi="${i}" data-oi="${oi}" aria-label="Correct answer" ${q.answer === oi ? 'checked' : ''}><input data-k="opt" data-qi="${i}" data-oi="${oi}" maxlength="200" placeholder="Option ${oi + 1}" aria-label="Option ${oi + 1}" value="${esc(o)}"><button type="button" class="b sm d" data-k="rmopt" data-qi="${i}" data-oi="${oi}" aria-label="Remove option" ${q.options.length <= 2 ? 'disabled' : ''}>&times;</button></div>`).join('')}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button type="button" class="b sm" data-k="addopt" data-qi="${i}" ${q.options.length >= 6 ? 'disabled' : ''}>+ Add option</button><button type="button" class="b sm d" data-k="rmq" data-qi="${i}">Remove question</button></div></div>`).join('') || '<p class="mut small">No questions: people just tick "I have read and understood".</p>';
   };
-  paint();
+  const paintMD = () => {
+    $('#tm_md', m).innerHTML = MD.map((x, i) => `<div class="mrow">${x.kind === 'image' ? `<img src="${esc(trnImg(x.key))}" alt="">` : '<span class="tag">&#9654; Video</span>'}
+      ${x.kind === 'video' ? `<input data-k="murl" data-mi="${i}" maxlength="500" placeholder="https://..." aria-label="Video link" value="${esc(x.url)}">` : ''}
+      <input data-k="mcap" data-mi="${i}" maxlength="200" placeholder="${x.kind === 'image' ? 'Caption (optional)' : 'Button text (optional)'}" aria-label="Caption" value="${esc(x.caption || '')}">
+      <button type="button" class="b sm" data-k="mup" data-mi="${i}" aria-label="Move up" ${i ? '' : 'disabled'}>&uarr;</button><button type="button" class="b sm" data-k="mdown" data-mi="${i}" aria-label="Move down" ${i < MD.length - 1 ? '' : 'disabled'}>&darr;</button><button type="button" class="b sm d" data-k="mrm" data-mi="${i}" aria-label="Remove">&times;</button></div>`).join('') || '<p class="mut small" style="margin:0">None yet.</p>';
+  };
+  paint(); paintMD();
+  $('#tm_img', m).onchange = async e => {
+    const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+    if (f.size > 5 * 1024 * 1024) return alert('Pictures must be 5 MB or smaller.');
+    $('#tm_up', m).textContent = 'Uploading...';
+    const fd = new FormData(); fd.append('image', f);
+    try {
+      const r = await fetch('/api/training-admin/image', { method: 'POST', credentials: 'same-origin', body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Upload failed (' + r.status + ')');
+      MD.push({ kind: 'image', key: j.key, caption: '' }); paintMD(); $('#tm_up', m).textContent = '';
+    } catch (err) { $('#tm_up', m).textContent = ''; alert(err.message); }
+  };
+  m.addEventListener('input', e => { const t = e.target, k = t.dataset.k; if (k === 'murl') MD[+t.dataset.mi].url = t.value.trim(); else if (k === 'mcap') MD[+t.dataset.mi].caption = t.value; });
+  m.addEventListener('click', e => {
+    const t = e.target.closest('[data-k]'); if (!t) return;
+    const k = t.dataset.k, i = +t.dataset.mi;
+    if (k === 'addv') MD.push({ kind: 'video', url: '', caption: '' });
+    else if (k === 'mrm') MD.splice(i, 1);
+    else if (k === 'mup' && i > 0) MD.splice(i - 1, 0, MD.splice(i, 1)[0]);
+    else if (k === 'mdown' && i < MD.length - 1) MD.splice(i + 1, 0, MD.splice(i, 1)[0]);
+    else return;
+    paintMD();
+  });
   m.addEventListener('input', e => { const t = e.target, k = t.dataset.k; if (k === 'q') Q[+t.dataset.qi].q = t.value; else if (k === 'opt') Q[+t.dataset.qi].options[+t.dataset.oi] = t.value; });
   m.addEventListener('click', e => {
     const t = e.target.closest('[data-k]'); if (!t) return;
@@ -5932,7 +6090,8 @@ function taEdit(id) {
   $('#tm_x', m).onclick = closeModal;
   $('#tm_ok', m).onclick = async () => {
     const title = $('#tm_t', m).value.trim(); if (!title) return alert('Enter a title.');
-    const video = $('#tm_v', m).value.trim(); if (video && !/^https:\/\/\S+$/.test(video)) return alert('The video link must start with https://');
+    const media = MD.filter(x => x.kind === 'image' || x.url).map(x => ({ ...x, caption: (x.caption || '').trim() }));
+    if (media.some(x => x.kind === 'video' && !/^https:\/\/\S+$/.test(x.url))) return alert('Each video link must start with https://');
     const quiz = [];
     for (let i = 0; i < Q.length; i++) {
       const q = Q[i], text = q.q.trim(), opts = q.options.map(o => o.trim());
@@ -5944,7 +6103,7 @@ function taEdit(id) {
     }
     try {
       const audience = [...m.querySelectorAll('.audpick:checked')].map(i => i.value);
-      await api('POST', '/api/training-admin', { id: ex ? ex.id : undefined, audience, title, body: $('#tm_b', m).value, video_url: video, sort: Number($('#tm_s', m).value) || 0, active: $('#tm_a', m).checked, quiz });
+      await api('POST', '/api/training-admin', { id: ex ? ex.id : undefined, audience, title, body: $('#tm_b', m).value, media, sort: Number($('#tm_s', m).value) || 0, active: $('#tm_a', m).checked, quiz });
       closeModal(); toast('Module saved'); loadTA();
     } catch (e) { alert(e.message); }
   };
@@ -6323,6 +6482,8 @@ document.addEventListener('click', e => {
     case 'ureset': case 'uban': case 'udel': userAction({ act: d.act, id: d.id, v: d.v }); break;
     case 'uaccess': accessModal(d.id); break;
     case 'padd': addDetailsFor(d.id); break;
+    case 'pmerge': mergeModal(); break;
+    case 'pview': ui.pview = d.v; render(); break;
     case 'roleedit': roleEdit(d.id); break;
     case 'roledel': roleDel(d.id); break;
     case 'export': openExport(d.r); break;
@@ -6358,6 +6519,7 @@ document.addEventListener('change', e => {
   if (d.chg === 'rvf') { ui.rv.f[d.k] = t.value; render(); return; }
   if (d.chg === 'status') { const sh = db.shifts.find(x => x.id === d.id); if (sh) { sh.status = t.value; save(); render(); } }
   else if (d.chg === 'set') { const v = parseFloat(t.value); if (t.value === '' && d.k === 'casualCap') db.settings.casualCap = ''; else if (!isNaN(v) && v >= 0) db.settings[d.k] = v; save(); render(); }
+  else if (d.chg === 'csgroles') { const l = []; t.value.split(',').map(x => x.trim().slice(0, 60)).filter(Boolean).forEach(x => { if (!l.some(y => y.toLowerCase() === x.toLowerCase()) && l.length < 60) l.push(x); }); db.settings.csgRoles = l; save(); render(); }
   else if (d.chg === 'ptags') { db.settings.profileTags = [...new Set(t.value.split(',').map(x => x.trim().slice(0, 40)).filter(Boolean))].slice(0, 50); save(); render(); }
   else if (d.chg === 'pfields') { const old = db.settings.profileFields || []; db.settings.profileFields = [...new Set(t.value.split(',').map(x => x.trim().slice(0, 60)).filter(Boolean))].slice(0, 20).map(l => { const f = old.find(x => x.label === l); return f || { id: 'cf' + uid(), label: l }; }); save(); render(); }
   else if (d.chg === 'skills') { db.settings.skills = t.value.split(',').map(x => x.trim()).filter(Boolean); save(); render(); }

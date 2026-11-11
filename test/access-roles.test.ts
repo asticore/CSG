@@ -27,7 +27,8 @@ async function makeRole(by: string, body: Record<string, unknown>) {
 
 describe('access roles', () => {
   it('falls back to the built-in role for people with no roles (as after the migration)', async () => {
-    expect(await pages('admin')).toEqual(['roster', 'training_admin', 'users']);
+    // training_admin is for super admins only now, and everyone always has training
+    expect(await pages('admin')).toEqual(['roster', 'training', 'users']);
     expect(await pages('vol')).toEqual(['gate', 'training']);
   });
 
@@ -45,7 +46,7 @@ describe('access roles', () => {
     const prot = (await makeRole('owner', { name: 'Protectors', pages: ['events', 'gate'] })).json.id;
     expect((await call('PUT', '/api/admin/users/vol/roles', 'admin', { body: { roles: [ra, prot] } })).status).toBe(200);
     expect(await rolesOf('vol')).toEqual([ra, prot].sort());
-    expect(await pages('vol')).toEqual(['checkin', 'events', 'gate']);
+    expect(await pages('vol')).toEqual(['checkin', 'events', 'gate', 'training']);
     expect((await asUser('vol')).role).toBe('user');
   });
 
@@ -71,7 +72,7 @@ describe('access roles', () => {
     // owner makes a role that may manage roles but nothing else powerful
     const mgr = (await makeRole('owner', { name: 'Role manager', admin: true, pages: ['roles', 'users'] })).json.id;
     await call('PUT', '/api/admin/users/admin/roles', 'owner', { body: { roles: [mgr] } });
-    expect(await pages('admin')).toEqual(['roles', 'users']);
+    expect(await pages('admin')).toEqual(['roles', 'training', 'users']);
     // the role manager can create ordinary roles but not hand out backups, and cannot give Super admin
     expect((await makeRole('admin', { name: 'Team', pages: ['gate'] })).status).toBe(200);
     expect((await makeRole('admin', { name: 'Sneaky', admin: true, pages: ['backups'] })).status).toBe(403);
@@ -106,7 +107,7 @@ describe('access roles', () => {
 });
 
 describe('training for groups of people', () => {
-  const save = (body: Record<string, unknown>) => call('POST', '/api/training-admin', 'admin', { body: { quiz: [], ...body } });
+  const save = (body: Record<string, unknown>) => call('POST', '/api/training-admin', 'owner', { body: { quiz: [], ...body } });
   beforeEach(async () => {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO staff (id, name, user_id, data) VALUES ('s1', 'Vol', 'vol', '{"type":"Casual","tags":["Driver"]}')`),
@@ -132,7 +133,7 @@ describe('training for groups of people', () => {
 
   it('rejects unknown groups and gives the admin page the groups to choose from', async () => {
     expect((await save({ title: 'Bad', audience: ['nonsense'] })).status).toBe(400);
-    const r = await call('GET', '/api/training-admin', 'admin');
+    const r = await call('GET', '/api/training-admin', 'owner');
     expect(r.json.groups.tags).toEqual(['Driver']);
     expect(r.json.groups.types).toEqual(expect.arrayContaining(['Volunteer', 'Casual']));
     expect(r.json.people.find((p: any) => p.id === 'vol').targets).toEqual(expect.arrayContaining(['tag:driver', 'type:casual', 'role:user', 'arole:volunteer']));

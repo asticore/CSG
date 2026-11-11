@@ -5782,7 +5782,7 @@ function taEdit(id) {
 }
 
 /* ---- event check-in (admin console + gate) mounted inside the portal ---- */
-const CK = { checkin: { mod: 'CSGCheckinAdmin', src: '/checkin/admin.js', pre: ['/checkin/xlsx.full.min.js'] }, gate: { mod: 'CSGGate', src: '/checkin/gate.js', pre: [] }, events: { mod: 'CSGEvents', src: '/vendor/csg-events.js', pre: [] } };
+const CK = { checkin: { mod: 'CSGCheckinAdmin', src: '/checkin/admin.js', pre: ['/checkin/sheet-reader.js'] }, gate: { mod: 'CSGGate', src: '/checkin/gate.js', pre: [] }, events: { mod: 'CSGEvents', src: '/vendor/csg-events.js', pre: [] } };
 let ckCur = null; const ckScripts = {};
 const loadScript = src => ckScripts[src] || (ckScripts[src] = new Promise((res, rej) => {
   const s = document.createElement('script'); s.src = src; s.onload = res;

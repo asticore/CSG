@@ -3,8 +3,8 @@
 Open items to come back to. Tick them off (`[x]`) in the PR that finishes them.
 
 ## Security follow-ups (owner action needed)
-- [ ] Rotate `BETTER_AUTH_SECRET`: run `openssl rand -base64 48` locally, paste into GitHub secret `BETTER_AUTH_SECRET`, re-run the Deploy workflow (everyone signs in again).
-- [ ] Delete `SETUP_TOKEN` in both places (first admin already exists): the GitHub secret, and the copy in the Worker (Cloudflare -> Workers & Pages -> csg -> Settings -> Variables and Secrets).
+- [x] ~~Rotate `BETTER_AUTH_SECRET`~~ Skipped on purpose (owner decision, 2026-11-11). Rotate it only if it may have leaked: new value from `openssl rand -base64 48` into the GitHub secret, then re-run Deploy (everyone signs in again).
+- [x] Delete `SETUP_TOKEN` (done 2026-11-11). If a copy still shows in the Worker (Cloudflare -> Workers & Pages -> csg -> Settings -> Variables and Secrets), delete it there too; it is harmless either way because `/setup` is closed once any user exists.
 - [ ] Protect `main` (GitHub -> Settings -> Branches): require a pull request and the `check` status check, block force pushes. Leave approvals and code-owner review off while you are the only collaborator (GitHub never lets an author approve their own PR); turn them on when a second person joins.
 - [ ] Cloudflare Access in front of `csg.australianjews.com` (email one-time PIN). Every login's email must be on the allow list (Free plan: 50 people), and the public form paths need a Bypass app (`f/*`, `api/public/form/*`, `checkin/form.js`, `checkin/checkin.css`, `checkin/lucide.min.js`, `theme.js`, `favicon.svg`, `brand/logo`). Claude can do this once a Cloudflare API token is saved on the `csg` cloud environment (needs Access: Apps and Policies Edit).
 - [x] Rate limit on sign-in: Workers rate limiter `AUTH_LIMIT` (5 POSTs per IP per 10 s on `/api/auth/sign-in/email` and `/api/setup`), in front of the per-account lockout. An extra Cloudflare WAF rule is optional.

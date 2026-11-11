@@ -33,6 +33,7 @@
       '<button type="button" id="admin-subtab-attendees" data-act="subtab" data-tab="attendees" class="on" aria-pressed="true">Attendees</button>' +
       '<button type="button" id="admin-subtab-movements" data-act="subtab" data-tab="movements" aria-pressed="false">Movements</button>' +
       '<button type="button" id="admin-subtab-links" data-act="subtab" data-tab="links" aria-pressed="false">Form Links</button>' +
+      '<button type="button" id="admin-subtab-fields" data-act="subtab" data-tab="fields" aria-pressed="false" hidden>Field Library</button>' +
     '</div>' +
     '<div id="admin-filters" class="ck-filters">' +
       '<select id="admin-filter-status" aria-label="Filter by status">' +
@@ -65,21 +66,41 @@
         '<h3 style="margin:0" id="link-builder-title">Create a form link</h3>' +
         '<p class="small mut" style="margin:2px 0 0">Send a pre-check form ahead of the event so the team can screen people before they arrive, or use an on-the-day form at the gate. Choose what each form asks for.</p>' +
         '<div class="grid2" style="margin-top:12px">' +
-          '<label>Label<input type="text" id="link-label" maxlength="80" placeholder="e.g. Pre-check: email invite"></label>' +
+          '<label>Label (only the team sees this)<input type="text" id="link-label" maxlength="80" placeholder="e.g. Pre-check: email invite"></label>' +
+          '<label>Page title (guests see this)<input type="text" id="link-title" maxlength="120" placeholder="e.g. Chanukah in the City: pre-event check"></label>' +
           '<label>Purpose<select id="link-kind"><option value="precheck">Pre-check (before the event)</option><option value="gate">On the day (at the gate)</option></select></label>' +
-          '<label class="full">Event<select id="link-event"><option value="">No event (standard Conditions of Entry)</option></select></label>' +
-          '<label>Opens<input type="datetime-local" id="link-opens" aria-describedby="link-time-help"></label>' +
-          '<label>Closes<input type="datetime-local" id="link-closes" aria-describedby="link-time-help"></label>' +
-          '<div class="full small mut" id="link-time-help">Leave Opens empty to open now. Leave Closes empty to close a pre-check form when the event starts, or an on-the-day form when the gate closes (3 days if there is no event).</div>' +
-          '<label class="full">What the form asks for<select id="link-preset"><option value="basic">Basic: name, email, phone</option><option value="full">Full: everything incl. licence, residence, voucher, family</option><option value="custom">Custom: choose each field</option></select></label>' +
+          '<label>Event<select id="link-event"><option value="">No event (standard Conditions of Entry)</option></select></label>' +
+          '<label>Link start date<input type="datetime-local" id="link-opens" aria-describedby="link-time-help"></label>' +
+          '<label>Link finish date<input type="datetime-local" id="link-closes" aria-describedby="link-time-help"></label>' +
+          '<div class="full small mut" id="link-time-help">The link works from the start date until the finish date. Leave the start date empty to start now. Leave the finish date empty to finish a pre-check form when the event starts, or an on-the-day form when the gate closes (3 days if there is no event).</div>' +
         '</div>' +
-        '<div id="link-fields" class="ck-fields" hidden></div>' +
+        '<div class="ck-lbl" style="margin-top:14px">Pages and fields</div>' +
+        '<div class="small mut">Choose what each page asks and which answers are mandatory. Fields come from the field library. ' +
+          'Start from: <button type="button" class="ck-linkbtn" data-act="lay-preset" data-p="basic">Basic (name, email, phone)</button> or ' +
+          '<button type="button" class="ck-linkbtn" data-act="lay-preset" data-p="full">Full (licence, residence, voucher, family)</button>.</div>' +
+        '<div id="lay-pages"></div>' +
+        '<button type="button" class="b sm" data-act="lay-add-page" style="margin-top:8px">' + ico('plus') + 'Add page</button>' +
         '<div class="ck-linkacts"><button type="button" class="b p" id="link-save" data-act="link-create">' + ico('plus') + 'Create link</button>' +
           '<button type="button" class="b" id="link-cancel" data-act="link-cancel" hidden>Cancel edit</button><span id="link-err" class="small bad-t" role="alert"></span></div>' +
         '<div id="link-created" class="note ok" style="margin:12px 0 0" hidden><b>New link created</b>' +
           '<div class="ck-copyrow"><input type="text" id="link-created-url" readonly aria-label="New link URL"><button type="button" class="b" id="link-created-copy" data-act="copy" data-url="">Copy</button></div></div>' +
       '</div>' +
       '<div id="admin-links-list"></div>' +
+    '</div>' +
+    '<div id="admin-panel-fields" hidden>' +
+      '<div class="card pad" style="margin-bottom:14px">' +
+        '<h3 style="margin:0" id="fld-form-title">Add a field to the library</h3>' +
+        '<p class="small mut" style="margin:2px 0 0">Only you, as the portal owner, can add or change fields. Admins build each form from this list and choose which fields are mandatory.</p>' +
+        '<div class="grid2" style="margin-top:12px">' +
+          '<label>Field name (guests see this)<input type="text" id="fld-label" maxlength="120" placeholder="e.g. Proof of address"></label>' +
+          '<label>Type<select id="fld-type"></select></label>' +
+          '<label class="full" id="fld-opts-wrap" hidden>Choices (one per line)<textarea id="fld-opts" rows="4" maxlength="4000"></textarea></label>' +
+          '<label class="full">Help text under the field (optional)<input type="text" id="fld-help" maxlength="300"></label>' +
+        '</div>' +
+        '<div class="ck-linkacts"><button type="button" class="b p" id="fld-save" data-act="fld-save">' + ico('plus') + 'Add field</button>' +
+          '<button type="button" class="b" id="fld-cancel" data-act="fld-cancel" hidden>Cancel edit</button><span id="fld-err" class="small bad-t" role="alert"></span></div>' +
+      '</div>' +
+      '<div class="card"><table><thead><tr><th>Field</th><th>Type</th><th>Help / choices</th><th>Status</th><th></th></tr></thead><tbody id="fld-body"></tbody></table></div>' +
     '</div>' +
     '<div id="photo-zoom" class="overlay" role="dialog" aria-modal="true" aria-label="Licence photo" style="z-index:2100;align-items:center" hidden><img id="photo-zoom-img" alt="Driver\'s licence" style="max-width:100%;max-height:90dvh;border-radius:10px;background:#000"></div>' +
     '<div id="modal-guest-details" class="overlay" role="dialog" aria-modal="true" aria-label="Guest details" hidden><div class="modal">' +
@@ -106,6 +127,8 @@
       '</div>' +
       '<div class="ck-lbl">Group &amp; accompanying</div>' +
       '<div class="ck-box"><div id="modal-det-family"></div><p id="modal-det-accompanying" class="small mut" style="margin:6px 0 0">--</p></div>' +
+      '<div class="ck-lbl">Other answers</div>' +
+      '<div class="ck-box"><div id="modal-det-answers"></div></div>' +
       '<div class="ck-lbl">Driver\'s licence photos</div>' +
       '<div class="ck-box"><div id="modal-det-licence" class="ck-lic2"></div></div>' +
       '<div class="ck-lbl">Notes</div>' +
@@ -130,10 +153,13 @@
   /* ---------- shared helpers ---------- */
   var TAG_OK = 'g', TAG_WARN = 'w', TAG_BAD = 'r';
   var SCREEN_OPTS = [['', 'Not screened'], ['cleared', '✓ Cleared'], ['flagged', '⚑ Flagged']];
-  var FIELD_DEFS = [['phone', 'Phone number'], ['licence', "Driver's licence (front + back)"], ['residence', 'Place of residence'], ['social', 'Social media handle'],
-    ['community', 'Community membership'], ['voucher', 'Who can vouch for them'], ['notes', 'Anything else they want to tell you'], ['family', 'People coming with them']];
-  var FULL = { phone: 'required', licence: 'required', residence: 'required', social: 'optional', community: 'optional', voucher: 'optional', notes: 'optional', family: 'optional' };
-  var BASIC = { phone: 'required', licence: 'off', residence: 'off', social: 'off', community: 'off', voucher: 'off', notes: 'off', family: 'off' };
+  var TYPE_NAMES = { text: 'Short text', textarea: 'Long text', email: 'Email', phone: 'Phone', number: 'Number', date: 'Date', select: 'Drop-down', checkbox: 'Tick box', file: 'File upload (photo or PDF)', licence: 'Licence photos', voucher: 'Voucher name', family: 'Family members' };
+  var CUSTOM_TYPES = ['text', 'textarea', 'email', 'phone', 'number', 'date', 'select', 'checkbox', 'file'];
+  var UPLOADS = { licence: 1, family: 1, file: 1 };
+  var FIXED = { fname: 1, lname: 1 }; // always on page 1 and mandatory
+  var KEEP_IN_LIBRARY = { fname: 1, lname: 1, email: 1, phone: 1 };
+  function defOf(id) { return state.defs.filter(function (d) { return d.id === id; })[0] || { id: id, label: id, type: 'text' }; }
+  function copyLayout(l) { return { pages: (l && l.pages || []).map(function (p) { return { title: p.title || '', items: p.items.map(function (i) { return { id: i.id, required: !!i.required }; }) }; }) }; }
   var STATUS_OPTS = [['approved', '✓ Safe / Approved'], ['conditional', '? Conditional'], ['rejected', '✕ Flagged / Denied'], ['pending_review', '⏱ Pending review']];
   function actionTag(a) { return a === 'CHECK IN' ? TAG_OK : a === 'CHECK OUT' ? TAG_WARN : a === 'DENIED' ? TAG_BAD : ''; }
   function setHidden(el, h) { if (el) el.hidden = !!h; }
@@ -238,10 +264,11 @@
 
   /* ---------- links ---------- */
   function linkState(l) { return !l.active ? 'disabled' : l.live ? 'live' : l.soon ? 'opens later' : 'expired'; }
-  function fieldsSummary(f) {
-    var on = FIELD_DEFS.filter(function (d) { return f && f[d[0]] && f[d[0]] !== 'off'; });
-    if (!on.length) return 'Name and email only';
-    return 'Name, email, ' + on.map(function (d) { return d[1].replace(/ \(.*\)$/, '').toLowerCase() + (f[d[0]] === 'optional' ? ' (optional)' : ''); }).join(', ');
+  function layoutSummary(l) {
+    var pages = (l && l.pages) || [];
+    return pages.map(function (p, n) {
+      return (pages.length > 1 ? 'Page ' + (n + 1) + (p.title ? ' (' + p.title + ')' : '') + ': ' : '') + p.items.map(function (i) { return defOf(i.id).label + (i.required ? '' : ' (optional)'); }).join(', ');
+    }).join(' | ');
   }
   function renderLinks() {
     keepScroll(function () {
@@ -250,8 +277,9 @@
         var tag = st === 'live' ? TAG_OK : st === 'disabled' || st === 'opens later' ? TAG_WARN : TAG_BAD;
         return '<div class="card pad ck-link"><div class="ck-linkrow"><div class="ck-linkmain"><div class="top">' +
           '<div><b>' + esc(l.label || 'Guest form') + '</b> <span class="tag ' + tag + '">' + esc(st) + '</span><span class="tag">' + (l.kind === 'precheck' ? 'Pre-check' : 'On the day') + '</span>' + (l.event_name ? '<span class="tag">' + esc(l.event_name) + '</span>' : '') + '</div></div>' +
-          '<div class="small mut" style="margin-top:4px">' + (l.opens_at ? 'Opens ' + esc(localDT(l.opens_at)) + ' &middot; ' : '') + 'Closes ' + esc(localDT(l.expires_at)) + '</div>' +
-          '<div class="small" style="margin-top:4px">Asks for: ' + esc(fieldsSummary(l.fields)) + '</div>' +
+          (l.title ? '<div class="small" style="margin-top:4px">Page title: <b>' + esc(l.title) + '</b></div>' : '') +
+          '<div class="small mut" style="margin-top:4px">' + (l.opens_at ? 'Link start date ' + esc(localDT(l.opens_at)) + ' &middot; ' : '') + 'Link finish date ' + esc(localDT(l.expires_at)) + '</div>' +
+          '<div class="small" style="margin-top:4px">Asks for: ' + esc(layoutSummary(l.layout)) + '</div>' +
           '<div class="small" style="margin-top:4px">' + esc(l.people || 0) + ' ' + (+l.people === 1 ? 'person' : 'people') + ' &middot; ' +
             '<span class="' + (+l.unscreened ? 'warn-t' : '') + '">' + esc(l.unscreened || 0) + ' not screened</span> &middot; ' +
             '<span class="' + (+l.flagged ? 'bad-t' : '') + '">' + esc(l.flagged || 0) + ' flagged</span>' +
@@ -288,33 +316,57 @@
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function toLocalInput(d) { return d && !isNaN(d) ? d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) : ''; }
   function fromLocalInput(v) { if (!v) return ''; var d = new Date(v); return isNaN(d) ? 'bad' : d.toISOString(); }
-  function curFields() {
-    var p = $('link-preset').value;
-    if (p === 'basic') return Object.assign({}, BASIC);
-    if (p === 'full') return Object.assign({}, FULL);
-    var f = {};
-    FIELD_DEFS.forEach(function (d) { var el = $('lf-' + d[0]); f[d[0]] = el ? el.value : FULL[d[0]]; });
-    return f;
-  }
-  function renderFieldPicker(f) {
-    $('link-fields').innerHTML = '<div class="small mut" style="margin-bottom:6px">First name, last name and email are always asked.</div>' + FIELD_DEFS.map(function (d) {
-      var opts = d[0] === 'family' ? [['optional', 'Ask'], ['off', 'Do not ask']] : [['required', 'Required'], ['optional', 'Optional'], ['off', 'Do not ask']];
-      return '<label class="ck-field"><span>' + esc(d[1]) + '</span><select id="lf-' + d[0] + '">' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (f[d[0]] === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
+  /* page builder: state.layout is the working copy */
+  function renderBuilder() {
+    var L = state.layout, used = {};
+    L.pages.forEach(function (p) { p.items.forEach(function (i) { used[i.id] = 1; }); });
+    $('lay-pages').innerHTML = L.pages.map(function (p, n) {
+      var avail = state.defs.filter(function (d) { return !used[d.id] && !d.archived && !(n === 0 && UPLOADS[d.type]); });
+      return '<div class="ck-page"><div class="ck-page-hd"><b>Page ' + (n + 1) + '</b>' +
+        '<input type="text" data-lay="ptitle" data-p="' + n + '" maxlength="80" value="' + esc(p.title) + '" placeholder="Page heading (optional)" aria-label="Page ' + (n + 1) + ' heading">' +
+        (n > 0 ? '<button type="button" class="b sm d" data-act="lay-rm-page" data-p="' + n + '">Remove page</button>' : '') + '</div>' +
+        (n === 0 ? '<div class="small mut" style="margin:4px 0 6px">Page 1 checks who the person is, so first name, last name and email or phone stay here. Uploads (licence, files, family) go on page 2 or later.</div>' : '') +
+        p.items.map(function (it, k) {
+          var d = defOf(it.id), fixed = FIXED[it.id], fam = d.type === 'family';
+          return '<div class="ck-item"><span class="nm">' + esc(d.label) + ' <span class="mut small">' + esc(TYPE_NAMES[d.type] || d.type) + (d.archived ? ', retired' : '') + '</span></span>' +
+            '<label class="ck-req"><input type="checkbox" data-lay="req" data-p="' + n + '" data-k="' + k + '"' + (it.required ? ' checked' : '') + (fixed || fam ? ' disabled' : '') + '> Mandatory</label>' +
+            '<button type="button" class="b sm" data-act="lay-up" data-p="' + n + '" data-k="' + k + '" aria-label="Move up"' + (k === 0 ? ' disabled' : '') + '>&uarr;</button>' +
+            '<button type="button" class="b sm" data-act="lay-down" data-p="' + n + '" data-k="' + k + '" aria-label="Move down"' + (k === p.items.length - 1 ? ' disabled' : '') + '>&darr;</button>' +
+            (L.pages.length > 1 && !fixed ? '<select data-lay="move" data-p="' + n + '" data-k="' + k + '" aria-label="Move to page">' + L.pages.map(function (_, m) { return '<option value="' + m + '"' + (m === n ? ' selected' : '') + (m === 0 && UPLOADS[d.type] ? ' disabled' : '') + '>Page ' + (m + 1) + '</option>'; }).join('') + '</select>' : '') +
+            (fixed ? '' : '<button type="button" class="b sm d" data-act="lay-rm" data-p="' + n + '" data-k="' + k + '" aria-label="Remove ' + esc(d.label) + '">' + ico('x') + '</button>') + '</div>';
+        }).join('') +
+        (avail.length ? '<select data-lay="add" data-p="' + n + '" aria-label="Add a field to page ' + (n + 1) + '" style="margin-top:6px"><option value="">+ Add a field from the library...</option>' +
+          avail.map(function (d) { return '<option value="' + esc(d.id) + '">' + esc(d.label + ' (' + (TYPE_NAMES[d.type] || d.type) + ')') + '</option>'; }).join('') + '</select>' : '') +
+        '</div>';
     }).join('');
   }
-  function presetOf(f) {
-    var same = function (a) { return FIELD_DEFS.every(function (d) { return f[d[0]] === a[d[0]]; }); };
-    return same(BASIC) ? 'basic' : same(FULL) ? 'full' : 'custom';
+  function layAct(act, n, k) {
+    var L = state.layout, items = L.pages[n] && L.pages[n].items;
+    if (act === 'lay-up' && items && k > 0) items.splice(k - 1, 0, items.splice(k, 1)[0]);
+    else if (act === 'lay-down' && items && k < items.length - 1) items.splice(k + 1, 0, items.splice(k, 1)[0]);
+    else if (act === 'lay-rm' && items) items.splice(k, 1);
+    else if (act === 'lay-add-page') { if (L.pages.length >= 10) { $('link-err').textContent = 'A form can have up to 10 pages.'; return; } L.pages.push({ title: '', items: [] }); }
+    else if (act === 'lay-rm-page' && n > 0) {
+      if (items.length && !confirm('Remove page ' + (n + 1) + '? Its fields move to the page before.')) return;
+      L.pages[n - 1].items = L.pages[n - 1].items.concat(n - 1 === 0 ? items.filter(function (i) { return !UPLOADS[defOf(i.id).type]; }) : items);
+      if (n - 1 === 0) { var up = items.filter(function (i) { return UPLOADS[defOf(i.id).type]; }); if (up.length) { if (!L.pages[n + 1]) L.pages.push({ title: '', items: [] }); L.pages[n + 1].items = up.concat(L.pages[n + 1].items); } }
+      L.pages.splice(n, 1);
+    }
+    $('link-err').textContent = '';
+    renderBuilder();
   }
-  function onPreset() {
-    var p = $('link-preset').value;
-    renderFieldPicker(p === 'basic' ? BASIC : p === 'full' ? FULL : curFieldsFromPicker());
-    setHidden($('link-fields'), p !== 'custom');
+  function layChange(t) {
+    var L = state.layout, n = +t.getAttribute('data-p'), k = +t.getAttribute('data-k'), what = t.getAttribute('data-lay');
+    if (what === 'req') L.pages[n].items[k].required = t.checked;
+    else if (what === 'move') { var it = L.pages[n].items.splice(k, 1)[0]; L.pages[+t.value].items.push(it); renderBuilder(); }
+    else if (what === 'add' && t.value) { var d = defOf(t.value); L.pages[n].items.push({ id: d.id, required: d.type !== 'family' && d.type !== 'checkbox' }); renderBuilder(); }
   }
-  function curFieldsFromPicker() {
-    var f = {}, any = false;
-    FIELD_DEFS.forEach(function (d) { var el = $('lf-' + d[0]); if (el) any = true; f[d[0]] = el ? el.value : FULL[d[0]]; });
-    return any ? f : Object.assign({}, FULL);
+  function usePreset(p) {
+    if (!state.presets[p]) return;
+    var has = state.layout.pages.some(function (pg, n) { return pg.items.length > (n === 0 ? 4 : 0); });
+    if (has && !confirm('Replace the pages and fields below with the ' + (p === 'full' ? 'Full' : 'Basic') + ' starting point?')) return;
+    state.layout = copyLayout(state.presets[p]);
+    renderBuilder();
   }
   function fillEvents() {
     var sel = $('link-event'), cur = sel.value;
@@ -325,13 +377,15 @@
   }
   function resetBuilder() {
     state.editSlug = null;
+    state.layoutTouched = false;
     $('link-builder-title').textContent = 'Create a form link';
     $('link-save').innerHTML = ico('plus') + 'Create link';
     $('link-save').setAttribute('data-act', 'link-create');
     setHidden($('link-cancel'), true);
-    $('link-label').value = ''; $('link-kind').value = 'precheck'; $('link-event').value = '';
+    $('link-label').value = ''; $('link-title').value = ''; $('link-kind').value = 'precheck'; $('link-event').value = '';
     $('link-opens').value = ''; $('link-closes').value = '';
-    $('link-preset').value = 'basic'; onPreset();
+    state.layout = copyLayout(state.presets.basic || { pages: [{ title: '', items: [{ id: 'fname', required: true }, { id: 'lname', required: true }, { id: 'email', required: true }, { id: 'phone', required: true }] }] });
+    renderBuilder();
     $('link-err').textContent = '';
   }
   function editLink(slug) {
@@ -343,14 +397,14 @@
     $('link-save').setAttribute('data-act', 'link-update');
     setHidden($('link-cancel'), false);
     $('link-label').value = l.label || '';
+    $('link-title').value = l.title || '';
     $('link-kind').value = l.kind === 'precheck' ? 'precheck' : 'gate';
     $('link-event').value = l.event_id || '';
     $('link-opens').value = toLocalInput(utc(l.opens_at));
     $('link-closes').value = toLocalInput(utc(l.expires_at));
-    var p = presetOf(l.fields || FULL);
-    $('link-preset').value = p;
-    renderFieldPicker(l.fields || FULL);
-    setHidden($('link-fields'), p !== 'custom');
+    state.layout = copyLayout(l.layout);
+    state.layoutTouched = true;
+    renderBuilder();
     $('link-err').textContent = '';
     setHidden($('link-created'), true);
     $('link-builder').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -358,10 +412,13 @@
   /** Closing time: what was entered, else the event start (pre-check) / end (on the day), else 3 days. */
   function linkBody() {
     var opens = fromLocalInput($('link-opens').value), closes = fromLocalInput($('link-closes').value);
-    if (opens === 'bad' || closes === 'bad') return 'Check the opening and closing times.';
+    if (opens === 'bad' || closes === 'bad') return 'Check the link start and finish dates.';
     var evId = $('link-event').value, kind = $('link-kind').value; // no closing time: the server uses the event start / gate close
-    if (closes && Date.parse(closes) <= Date.now()) return 'The closing time has already passed.';
-    return { label: $('link-label').value.trim(), kind: kind, event_id: evId, fields: curFields(), opens_at: opens || '', expires_at: closes || '', hours: 72 };
+    if (closes && Date.parse(closes) <= Date.now()) return 'The link finish date has already passed.';
+    if (opens && closes && Date.parse(opens) >= Date.parse(closes)) return 'The link finish date must be after the link start date.';
+    var layout = copyLayout(state.layout);
+    layout.pages = layout.pages.filter(function (p, n) { return n === 0 || p.items.length; });
+    return { label: $('link-label').value.trim(), title: $('link-title').value.trim(), kind: kind, event_id: evId, layout: layout, opens_at: opens || '', expires_at: closes || '', hours: 72 };
   }
   function copyText(text, btn) {
     var done = function () { if (!btn) return; var old = btn.textContent; btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = old; }, 1500); };
@@ -398,6 +455,67 @@
       resetBuilder();
       await loadLinks(true);
     } catch (e) { if (e.message !== 'Signed out') $('link-err').textContent = 'Could not save: ' + e.message; }
+  }
+
+  /* ---------- field library (owner only) ---------- */
+  async function loadFields() {
+    try {
+      var j = await api('GET', '/api/checkin/fields');
+      state.defs = j.rows || []; state.canEdit = !!j.can_edit; state.presets = j.presets || {};
+      setHidden($('admin-subtab-fields'), !state.canEdit);
+      if (!state.editSlug && !state.layoutTouched) resetBuilder(); else renderBuilder();
+      if (state.tab === 'fields') renderFieldLib();
+      if (state.tab === 'links') renderLinks();
+    } catch (e) { /* keeps the built-in list */ }
+  }
+  function renderFieldLib() {
+    if (!$('fld-type').options.length) $('fld-type').innerHTML = CUSTOM_TYPES.map(function (t) { return '<option value="' + t + '">' + esc(TYPE_NAMES[t]) + '</option>'; }).join('');
+    $('fld-body').innerHTML = state.defs.map(function (d) {
+      return '<tr><td><b>' + esc(d.label) + '</b>' + (d.builtin ? ' <span class="tag">Built in</span>' : '') + '</td>' +
+        '<td class="small">' + esc(TYPE_NAMES[d.type] || d.type) + '</td>' +
+        '<td class="small mut">' + esc([d.help, d.options && d.options.length ? 'Choices: ' + d.options.join(', ') : ''].filter(Boolean).join(' | ')) + '</td>' +
+        '<td>' + (d.archived ? '<span class="tag w">Retired</span>' : '<span class="tag g">In use</span>') + '</td>' +
+        '<td style="text-align:right;white-space:nowrap"><button type="button" class="b sm" data-act="fld-edit" data-id="' + esc(d.id) + '">' + ico('edit') + 'Edit</button> ' +
+        (KEEP_IN_LIBRARY[d.id] ? '' : '<button type="button" class="b sm' + (d.archived ? '' : ' d') + '" data-act="fld-archive" data-id="' + esc(d.id) + '" data-on="' + (d.archived ? '0' : '1') + '">' + (d.archived ? 'Restore' : 'Retire') + '</button>') + '</td></tr>';
+    }).join('');
+  }
+  function fldReset() {
+    state.fldEdit = null;
+    $('fld-form-title').textContent = 'Add a field to the library';
+    $('fld-save').innerHTML = ico('plus') + 'Add field';
+    setHidden($('fld-cancel'), true);
+    $('fld-label').value = ''; $('fld-help').value = ''; $('fld-opts').value = '';
+    $('fld-type').disabled = false; $('fld-type').value = 'text';
+    setHidden($('fld-opts-wrap'), true);
+    $('fld-err').textContent = '';
+  }
+  function fldEdit(id) {
+    var d = defOf(id);
+    renderFieldLib();
+    state.fldEdit = id;
+    $('fld-form-title').textContent = 'Edit field: ' + d.label;
+    $('fld-save').innerHTML = 'Save changes';
+    setHidden($('fld-cancel'), false);
+    $('fld-label').value = d.label; $('fld-help').value = d.help || ''; $('fld-opts').value = (d.options || []).join('\n');
+    if (CUSTOM_TYPES.indexOf(d.type) < 0) $('fld-type').innerHTML += '<option value="' + esc(d.type) + '">' + esc(TYPE_NAMES[d.type] || d.type) + '</option>';
+    $('fld-type').value = d.type; $('fld-type').disabled = true;
+    setHidden($('fld-opts-wrap'), d.type !== 'select');
+    $('fld-err').textContent = '';
+    $('fld-form-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  async function fldSave() {
+    var body = { label: $('fld-label').value.trim(), type: $('fld-type').value, help: $('fld-help').value.trim(), options: $('fld-opts').value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean) };
+    try {
+      if (state.fldEdit) await api('PATCH', '/api/checkin/fields/' + encodeURIComponent(state.fldEdit), body);
+      else await api('POST', '/api/checkin/fields', body);
+      fldReset();
+      await loadFields();
+    } catch (e) { if (e.message !== 'Signed out') $('fld-err').textContent = e.message; }
+  }
+  async function fldArchive(id, on) {
+    if (on && !confirm('Retire "' + defOf(id).label + '"? Admins can no longer add it to forms. Forms that already use it keep it, and answers are kept.')) return;
+    try { await api('PATCH', '/api/checkin/fields/' + encodeURIComponent(id), { archived: on }); await loadFields(); }
+    catch (e) { if (e.message !== 'Signed out') alert(e.message); }
   }
 
   /* ---------- data loading + polling ---------- */
@@ -457,13 +575,14 @@
 
   function switchTab(tab) {
     state.tab = tab;
-    ['attendees', 'movements', 'links'].forEach(function (t) {
+    ['attendees', 'movements', 'links', 'fields'].forEach(function (t) {
       var b = $('admin-subtab-' + t);
       b.classList.toggle('on', t === tab);
       b.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
       setHidden($('admin-panel-' + t), t !== tab);
     });
     setHidden($('admin-filters'), tab !== 'attendees');
+    if (tab === 'fields') renderFieldLib();
     loadAll(true).catch(function () {});
   }
 
@@ -523,6 +642,12 @@
         ? '<img src="' + esc(src) + '" alt="Driver\'s licence ' + label.toLowerCase() + '" data-act="zoom" data-src="' + esc(src) + '" tabindex="0">'
         : '<div class="ck-miss small">' + ico('image') + '<div>' + label + ' missing</div></div>') + '</figure>';
     }).join('');
+    $('modal-det-answers').innerHTML = (j.answers && j.answers.length) ? j.answers.map(function (a) {
+      var v = a.has_file
+        ? '<a href="/api/checkin/guests/' + encodeURIComponent(gid) + '/files/' + encodeURIComponent(a.field_id) + '" target="_blank" rel="noopener">' + esc(a.value || 'Open file') + '</a>'
+        : esc(a.value || '--');
+      return '<div class="ck-fam"><span class="mut">' + esc(a.label || a.field_id) + '</span><span style="text-align:right;word-break:break-word">' + v + '</span></div>';
+    }).join('') : '<span class="small mut">No other answers</span>';
     renderNotes(j.notes);
 
     setHidden($('modal-guest-details'), false);
@@ -613,12 +738,12 @@
   }
   function exportCsv() {
     var linkName = {}; state.links.forEach(function (l) { linkName[l.slug] = l.label || 'Form'; });
-    var head = ['Token', 'First', 'Last', 'Email', 'Phone', 'Status', 'Screening', 'Forms', 'Primary/Family', 'Relationship', 'Group with', 'Checked in', 'ID photos', 'Source', 'Created'];
+    var head = ['Token', 'First', 'Last', 'Email', 'Phone', 'Status', 'Screening', 'Forms', 'Primary/Family', 'Relationship', 'Group with', 'Checked in', 'ID photos', 'Other answers', 'Source', 'Created'];
     var lines = [head].concat(state.rows.map(function (r) {
       return [r.token, r.first_name, r.last_name, r.email, r.phone, r.status, r.screening || 'not screened',
         String(r.forms || '').split(',').filter(Boolean).map(function (s) { return linkName[s] || 'Deleted link'; }).join('; '), r.is_primary ? 'Primary' : 'Family', r.family_rel || '',
         r.parent_id && r.parent_first != null ? r.parent_first + ' ' + r.parent_last + ' (#' + r.parent_token + ')' : '',
-        r.checked_in ? 'Yes' : 'No', r.has_licence ? 'Front + back' : r.has_front ? 'Front only' : r.has_back ? 'Back only' : 'No', r.source || '', r.created_at || ''];
+        r.checked_in ? 'Yes' : 'No', r.has_licence ? 'Front + back' : r.has_front ? 'Front only' : r.has_back ? 'Back only' : 'No', r.answers || '', r.source || '', r.created_at || ''];
     })).map(function (row) { return row.map(csvCell).join(','); });
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
@@ -646,6 +771,12 @@
       case 'del-note': delNote(d.note); break;
       case 'zoom': zoom(d.src); break;
       case 'copy': copyText(d.url, b); break;
+      case 'lay-up': case 'lay-down': case 'lay-rm': case 'lay-add-page': case 'lay-rm-page': state.layoutTouched = true; layAct(d.act, +d.p, +d.k); break;
+      case 'lay-preset': state.layoutTouched = true; usePreset(d.p); break;
+      case 'fld-save': fldSave(); break;
+      case 'fld-cancel': fldReset(); break;
+      case 'fld-edit': fldEdit(d.id); break;
+      case 'fld-archive': fldArchive(d.id, d.on === '1'); break;
       case 'link-create': createLink(); break;
       case 'link-update': updateLink(); break;
       case 'link-cancel': resetBuilder(); break;
@@ -671,7 +802,8 @@
     if (t.getAttribute && t.getAttribute('data-chg') === 'status') changeStatus(t);
     else if (t.getAttribute && t.getAttribute('data-chg') === 'screen') changeScreening(t);
     else if (t.id === 'admin-filter-status' || t.id === 'admin-filter-screen' || t.id === 'admin-filter-form') renderAttendees();
-    else if (t.id === 'link-preset') onPreset();
+    else if (t.getAttribute && t.getAttribute('data-lay')) { state.layoutTouched = true; layChange(t); }
+    else if (t.id === 'fld-type') setHidden($('fld-opts-wrap'), t.value !== 'select');
     else if (t.id === 'admin-file-input') handleImport(t);
   }
   function onKey(e) {
@@ -686,13 +818,14 @@
   function mount(el) {
     if (root) unmount();
     root = el;
-    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0 };
+    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null };
     sig = { rows: '', movements: '', links: '' };
     detailId = null; detailSeq = 0; polling = false;
     root.innerHTML = TEMPLATE;
     listen(root, 'click', onClick);
     listen(root, 'change', onChange);
     listen($('admin-search-input'), 'input', renderAttendees);
+    listen(root, 'input', function (e) { var t = e.target; if (t.getAttribute && t.getAttribute('data-lay') === 'ptitle' && state.layout.pages[+t.getAttribute('data-p')]) state.layout.pages[+t.getAttribute('data-p')].title = t.value; });
     listen($('mv-search'), 'input', function () { mvChanged(false); });
     ['mv-action', 'mv-from', 'mv-to'].forEach(function (id) { listen($(id), 'change', function () { mvChanged(true); }); });
     listen($('mv-clear'), 'click', function () { $('mv-search').value = ''; $('mv-action').value = ''; $('mv-from').value = ''; $('mv-to').value = ''; mvChanged(true); });
@@ -701,6 +834,7 @@
     listen(document, 'keydown', onKey);
     timer = setInterval(poll, 3000);
     resetBuilder();
+    loadFields();
     loadEvents();
     loadAll(true).catch(function (e) {
       if (e.message !== 'Signed out' && $('admin-table-body')) $('admin-table-body').innerHTML = '<tr><td colspan="8" class="ck-empty bad-t">' + esc(e.message) + '</td></tr>';

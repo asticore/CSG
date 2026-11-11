@@ -303,6 +303,14 @@ select.ck-sc[data-sc=flagged]{background:var(--r-bg);color:var(--r-t);border-col
 .ck-fields>div{grid-column:1/-1}
 .ck-field{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
 .ck-field select{flex:none;min-width:120px}
+.ck-page{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.ck-page-hd{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ck-page-hd input{flex:1 1 200px;min-width:0}
+.ck-item{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.ck-item .nm{flex:1 1 180px;min-width:0}
+.ck-item select{width:auto;padding:4px 8px}
+.ck-req{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;white-space:nowrap}
+.ck-page>select{width:100%}
 .ck-linkacts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
 .ck-linkrow{display:flex;gap:14px;align-items:flex-start}
 .ck-linkmain{flex:1;min-width:0}

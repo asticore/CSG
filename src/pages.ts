@@ -22,6 +22,8 @@ export const PAGES = [
   { key: 'events', label: 'Events: see every event and its details (read only)', team: true },
   { key: 'events_edit', label: 'Events: create, edit and delete events and assign roles (needs Events)', team: true },
   { key: 'gate', label: 'Protectors: gate (on-the-ground team)', team: true },
+  { key: 'protect', label: 'Protectors: sweeps and incidents (answer sweeps sent to me, report minor incidents)', team: true },
+  { key: 'protect_admin', label: 'Protectors: start sweeps, see every sweep result and incident report', team: true },
   { key: 'profile', label: 'My profile', team: true },
   // Everyone always has Training (complete modules); only super admins and the owner have Training (manage). Roles cannot change either.
   { key: 'training', label: 'Training (complete modules) - everyone', team: true, fixed: true },

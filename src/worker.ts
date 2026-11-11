@@ -10,6 +10,7 @@ import { training, trainingAdmin } from './training';
 import { reports } from './reports';
 import { branding, serveLogo } from './branding';
 import { clock, events, gateEvent } from './events';
+import { protect } from './protect';
 import { checkinAdmin, cleanupPending, gate, isLiveLink, publicForm } from './checkin';
 import { actor, audit, clearThrottle, clientIp, isEmail, nowIso, str, throttled } from './util';
 import { checkPasswordStrength, hashPassword, safeEqual } from './password';
@@ -258,6 +259,11 @@ app.route('/api/events', events);
 app.use('/api/clock/*', needUser, needReady, withPages);
 app.use('/api/clock', needUser, needReady, withPages);
 app.route('/api/clock', clock);
+// Protectors: sweeps and minor incident reports ('protect' answers sweeps and reports; 'protect_admin' starts sweeps and sees all).
+const needProtect = async (c: any, next: any) => (c.get('pages').has('protect') || c.get('pages').has('protect_admin') ? next() : c.json({ error: 'You do not have access to this page.' }, 403));
+app.use('/api/protect/*', needUser, needReady, withPages, needProtect);
+app.use('/api/protect', needUser, needReady, withPages, needProtect);
+app.route('/api/protect', protect);
 app.use('/api/branding/*', needUser, needReady, needAdmin, needPage('settings'));
 app.route('/api/branding', branding);
 app.use('/api/training/*', needUser, needReady, withPages, needPage('training'));
@@ -300,7 +306,7 @@ app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 const PUBLIC_FILES = new Set(['/theme.js', '/login.js', '/auth.css', '/favicon.svg', '/checkin/form.js', '/checkin/checkin.css', '/checkin/lucide.min.js']);
 // The portal shell is the same for every login; what each person sees is decided by their pages (server-enforced).
 const PORTAL_FILES = (p: string) => p === '/app.js' || p.startsWith('/vendor/');
-const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me', '/events', '/people', '/roles', '/reports', '/hours', '/reviews', '/training/manage', '/settings']);
+const PORTAL_PATHS = new Set(['/', '/gate', '/checkin', '/training', '/profile', '/me', '/events', '/people', '/roles', '/reports', '/hours', '/reviews', '/training/manage', '/settings', '/sweeps']);
 // Volunteers and Logins became one People page (Admin menu); old links still land there.
 const MOVED: Record<string, string> = { '/volunteers': '/people', '/logins': '/people', '/users': '/people', '/staff': '/people', '/training-admin': '/training/manage' };
 // Scripts that belong to one page: served only to people allowed that page.

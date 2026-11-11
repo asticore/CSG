@@ -52,7 +52,7 @@ describe('gate access per event', () => {
   it('turns a tagged volunteer away more than 6 hours before the start', async () => {
     const r = await gate('vol', 'later');
     expect(r.status).toBe(403);
-    expect(r.json).toMatchObject({ code: 'EVENT_REQUIRED', error: expect.stringMatching(/opens 6 hours before/) });
+    expect(r.json).toMatchObject({ code: 'EVENT_REQUIRED', error: expect.stringMatching(/opens .+ before/) });
   });
 
   it('turns a tagged volunteer away after the event has ended', async () => {

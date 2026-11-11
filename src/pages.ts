@@ -30,6 +30,7 @@ export const PAGES = [
   { key: 'training_admin', label: 'Training (create modules, see progress) - super admins only', fixed: true },
   { key: 'roles', label: 'Access roles: create and edit roles, give people extra pages', perm: true },
   { key: 'fields', label: 'Field Library: edit the shared form fields', perm: true },
+  { key: 'tags', label: 'Tag Library: create, edit and delete the attendee tags everyone picks from', perm: true },
   { key: 'backups', label: 'Backups: download and run backups', perm: true },
   { key: 'impersonate', label: 'Sign in as: use the portal as another person', perm: true },
 ] as const;

@@ -20,7 +20,7 @@ const LEVEL_ROLE: Record<Level, string> = { super_admin: 'super_admin', admin: '
 /* ------------------------------ access roles ------------------------------ */
 type Role = { id: string; name: string; description: string; admin: number; pages: string; builtin: number; sort: number };
 /** Permissions that hand out power over other people; only someone with the 'roles' permission can give or take a role holding one. */
-const POWER = new Set(['roles', 'fields', 'backups', 'impersonate']);
+const POWER = new Set(['roles', 'fields', 'tags', 'backups', 'impersonate']);
 const roleKeys = (r: Role) => parseKeys(r.pages);
 const isPowerRole = (r: Role) => r.id === 'super_admin' || roleKeys(r).some((k) => k === '*' || POWER.has(k));
 async function allRoles(env: AppEnv['Bindings']) {

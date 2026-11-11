@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from './types';
 import { actor, audit, clientIp, str } from './util';
+import { STARTER_MODULES } from './training-starter';
 
 type Q = { q: string; options: string[]; answer: number };
 type Mod = { id: string; title: string; body: string; video_url: string | null; quiz: string; sort: number; active: number; updated_at: string };
@@ -61,6 +62,15 @@ trainingAdmin.post('/', async (c) => {
   ).bind(id, title, str(b.body, 20000), cleanUrl(b.video_url) || null, JSON.stringify(quiz), Number(b.sort) || 0, b.active === false ? 0 : 1).run();
   await audit(c.env, actor(c), 'training.save', title, clientIp(c), c.get('user').id);
   return c.json({ id });
+});
+// Install the role starter modules. Existing modules with the same id (including edited ones) are left alone.
+trainingAdmin.post('/starter', async (c) => {
+  const res = await c.env.DB.batch(STARTER_MODULES.map((m) => c.env.DB.prepare(
+    `INSERT OR IGNORE INTO training_modules (id, title, body, quiz, sort, active, updated_at) VALUES (?, ?, ?, ?, ?, 1, datetime('now'))`,
+  ).bind(m.id, m.title, m.body, JSON.stringify(cleanQuiz(m.quiz)), m.sort)));
+  const added = res.reduce((n, r) => n + (r.meta.changes || 0), 0);
+  await audit(c.env, actor(c), 'training.starter', `${added} module(s) added`, clientIp(c), c.get('user').id);
+  return c.json({ added });
 });
 trainingAdmin.delete('/:id', async (c) => {
   await c.env.DB.prepare('DELETE FROM training_modules WHERE id = ?').bind(c.req.param('id')).run();

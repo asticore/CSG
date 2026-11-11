@@ -782,9 +782,9 @@ checkinAdmin.get('/links', async (c) => {
 
 checkinAdmin.get('/fields', async (c) => {
   const defs = await loadDefs(c.env);
-  return c.json({ rows: [...defs.values()], can_edit: !!c.get('owner'), presets: PRESETS });
+  return c.json({ rows: [...defs.values()], can_edit: c.get('pages').has('fields'), presets: PRESETS });
 });
-const ownerOnly = (c: any) => (c.get('owner') ? null : c.json({ error: 'Only the portal owner can change the field library.' }, 403));
+const ownerOnly = (c: any) => (c.get('pages').has('fields') ? null : c.json({ error: 'You need the Field Library permission to change it.' }, 403));
 
 checkinAdmin.post('/fields', async (c) => {
   const no = ownerOnly(c); if (no) return no;

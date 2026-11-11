@@ -78,7 +78,7 @@ describe('gate access per event', () => {
   });
 
   it('needs the gate page even for a tagged volunteer', async () => {
-    await env.DB.prepare("DELETE FROM page_access WHERE page = 'gate'").run();
+    await env.DB.prepare("UPDATE access_roles SET pages = '[]' WHERE id = 'volunteer'").run();
     const r = await gate('vol', 'soon');
     expect(r.status).toBe(403);
     expect(r.json.error).toMatch(/do not have access/);

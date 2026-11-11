@@ -4165,7 +4165,7 @@ function paintStatus() {
   b.textContent = saveLabel();
 }
 const connectBanner = () => saveState === 'err' ? `<div class="note err"><b>Changes are not being saved.</b> ${esc(lastErr)} The portal keeps retrying - do not close this page. <button class="b sm p" data-act="retry">Retry now</button></div>` : '';
-function resetUI() { ui.perms = undefined; ui.oo = { q: '', view: 'upcoming', year: '' }; ui.sites = []; ui.q = ''; ui.mapFac = ''; ui.rv.f = { person: '', status: '', type: '', fac: '', q: '', nsOnly: false }; ui.rv.hide = false; ui.rv.ns = false; ui.users = null; ui.audit = null; ui.meData = undefined; ui.trn = undefined; ui.ta = undefined; ui.trnSel = {}; ui.trnRes = {}; }
+function resetUI() { ui.oo = { q: '', view: 'upcoming', year: '' }; ui.sites = []; ui.q = ''; ui.mapFac = ''; ui.rv.f = { person: '', status: '', type: '', fac: '', q: '', nsOnly: false }; ui.rv.hide = false; ui.rv.ns = false; ui.users = null; ui.roles = undefined; ui.pf = ''; ui.audit = null; ui.meData = undefined; ui.trn = undefined; ui.ta = undefined; ui.trnSel = {}; ui.trnRes = {}; }
 async function loadAll(quiet) {
   const j = await api('GET', '/api/data');
   db = normalize({ settings: j.settings, staff: j.staff, facilities: j.facilities, shifts: j.shifts });
@@ -4227,7 +4227,7 @@ async function showData() {
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="b" id="c_dl">Download backup file</button>
       <label class="b">Restore from backup file<input type="file" id="c_imp" accept=".json" hidden></label>
-      <button class="b" id="c_now">Back up to server now</button>
+      ${hasPage('backups') ? '<button class="b" id="c_now">Back up to server now</button>' : ''}
     </div>
     <div id="bk_list" class="small" style="margin-top:10px"></div>` : ''}
     <div class="acts"><button class="b" id="c_x">Close</button></div>`);
@@ -4243,6 +4243,7 @@ async function showData() {
       $('#bk_list', m).innerHTML = j.backups.length ? '<b>Server backups</b>' + j.backups.slice(0, 8).map(b => `<div><a href="/api/admin/backups/download?key=${encodeURIComponent(b.key)}">${esc(b.key.slice(8, -5).replace('T', ' ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2'))}</a> <span class="mut">${Math.round(b.size / 1024)} KB</span></div>`).join('') : '<span class="mut">No server backups yet.</span>';
     } catch (e) {}
   };
+  if (!hasPage('backups')) return;
   list();
   $('#c_now', m).onclick = async () => { try { await flushSave(); await api('POST', '/api/admin/backup', {}); toast('Backup saved'); list(); } catch (e) { alert(e.message); } };
 }
@@ -4261,8 +4262,44 @@ function importBackup(f) {
 }
 
 /* ============================ logins (admin) ============================ */
-async function loadUsers() { try { ui.users = (await api('GET', '/api/admin/users')).users; } catch (e) { ui.users = []; toast(e.message); } if (ui.tab === 'users') render(); }
-async function loadAudit() { try { ui.audit = (await api('GET', '/api/admin/audit')).rows; } catch (e) { ui.audit = []; } if (ui.tab === 'users') render(); }
+async function loadUsers() { try { ui.users = (await api('GET', '/api/admin/users')).users; } catch (e) { ui.users = []; toast(e.message); } if (ui.tab === 'people') render(); }
+async function loadAudit() { try { ui.audit = (await api('GET', '/api/admin/audit')).rows; } catch (e) { ui.audit = []; } if (ui.tab === 'people') render(); }
+/* ---- People: one record per person (profile + login), access roles ---- */
+const roleLabel = u => u.owner ? 'Owner' : u.role !== 'admin' ? 'Volunteer' : u.superAdmin ? 'Super admin' : 'Administrator';
+// Logins this person cannot change: the owner's (unless you are the owner) and super admins' (unless you are a super admin).
+const locked = u => (u.owner && !me.primaryOwner) || (u.superAdmin && !me.owner);
+async function loadRoles() { try { ui.roles = await api('GET', '/api/admin/roles'); } catch (e) { ui.roles = { roles: [], pages: [], error: e.message }; } if (ui.tab === 'people' || ui.tab === 'roles') render(); }
+const roleById = id => ((ui.roles && ui.roles.roles) || []).find(r => r.id === id);
+const roleName = id => (roleById(id) || { name: id }).name;
+/** Page keys a set of roles gives (['*'] = everything). */
+function keysOfRoles(ids) {
+  const out = new Set();
+  ids.forEach(id => { const r = roleById(id); if (r) r.pages.forEach(k => k === '*' ? ((ui.roles && ui.roles.pages) || []).forEach(p => out.add(p.key)) : out.add(k)); });
+  return out;
+}
+const rolesAreAdmin = ids => ids.some(id => { const r = roleById(id); return r && r.admin; });
+/** Can I tick / untick this role for someone? Mirrors the server rules. */
+const canGiveRole = r => r.id === 'super_admin' ? me.owner : !r.power || hasPage('roles');
+function rolePicker(cur, name) {
+  const R = (ui.roles && ui.roles.roles) || [];
+  if (!R.length) return '<p class="mut small">Loading roles...</p>';
+  return `<div class="checks rolepick">${R.map(r => `<label title="${esc(r.description || '')}"><input type="checkbox" class="${name}" value="${esc(r.id)}" ${cur.includes(r.id) ? 'checked' : ''} ${canGiveRole(r) ? '' : 'disabled'}> <b>${esc(r.name)}</b>${r.admin ? ' <span class="tag g">admin</span>' : ''}${r.description ? ` <span class="mut small">${esc(r.description)}</span>` : ''}</label>`).join('')}</div>`;
+}
+const pickedRoles = (m, name) => [...m.querySelectorAll('.' + name + ':checked')].map(i => i.value);
+// Extra pages for one person on top of their roles. Pages their roles already give are ticked and locked.
+function pagePicker(A, roleIds, direct) {
+  if (!hasPage('roles')) return '';
+  if (!A) return '<p class="mut small">Loading pages...</p>';
+  if (roleIds.includes('super_admin')) return '<p class="small mut">Super admins have every page and permission.</p>';
+  const via = keysOfRoles(roleIds), adm = rolesAreAdmin(roleIds);
+  const list = A.pages.filter(p => adm || p.team);
+  return `<div class="checks">${list.map(p => via.has(p.key)
+    ? `<label title="Given by their roles"><input type="checkbox" checked disabled> ${esc(p.label)} <span class="mut small">(from role)</span></label>`
+    : `<label><input type="checkbox" class="pgpick" value="${esc(p.key)}" ${direct.includes(p.key) ? 'checked' : ''}> ${esc(p.label)}</label>`).join('')}</div>`;
+}
+const pickedPages = m => [...m.querySelectorAll('.pgpick:checked')].map(i => i.value);
+async function loadAccess(userId) { return api('GET', '/api/admin/access' + (userId ? '?user=' + encodeURIComponent(userId) : '')); }
+
 function tempModal(title, items) {
   const rows = items.map(i => `<tr><td>${esc(i.name || '')}</td><td>${esc(i.email)}</td><td><code class="pwc">${esc(i.tempPassword)}</code></td></tr>`).join('');
   const m = modal(`<h2>${esc(title)}</h2>
@@ -4274,118 +4311,138 @@ function tempModal(title, items) {
   $('#t_csv', m).onclick = () => download('new-logins.csv', toCSV([['Name', 'Email', 'Temporary password']].concat(items.map(i => [i.name || '', i.email, i.tempPassword]))), 'text/csv');
   $('#t_x', m).onclick = closeModal;
 }
-function viewUsers() {
-  if (ui.users === null) { loadUsers(); return '<h2>Logins</h2><p class="mut">Loading...</p>'; }
-  if (ui.audit === null && ui.showAudit) loadAudit();
-  const noLogin = db.staff.filter(s => !s.userId && s.email).length;
-  const rows = ui.users.map(u => {
-    const self = u.id === me.id;
-    return `<tr><td><b>${esc(u.name)}</b>${self ? ' <span class="tag">You</span>' : ''}<div class="small mut">${esc(u.email)}</div></td>
-      <td><span class="tag ${u.role === 'admin' ? 'g' : ''}">${esc(roleLabel(u))}</span></td>
-      <td>${u.staffId ? `<button class="b sm" data-act="editStaff" data-id="${esc(u.staffId)}">${esc(u.staffName)}</button>` : `<span class="mut">-</span>${locked(u) ? '' : ` <button class="b sm" data-act="uaccess" data-id="${esc(u.id)}" title="Link this login to a volunteer profile">Link</button>`}`}</td>
-      <td>${u.banned ? '<span class="tag r">Disabled</span>' : u.mustChange ? '<span class="tag w">Must set password</span>' : '<span class="tag g">Active</span>'}</td>
-      <td class="small">${u.lastSignIn ? esc(new Date(u.lastSignIn).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })) : '<span class="mut">never</span>'}</td>
-      <td style="white-space:nowrap">${locked(u) ? `<span class="mut small">${esc(roleLabel(u))}</span>` : `${self ? '' : `<button class="b sm p" data-act="uaccess" data-id="${esc(u.id)}" title="Role, pages and volunteer profile">Access</button>`}
-        <button class="b sm" data-act="ureset" data-id="${esc(u.id)}">Reset password</button>
-        ${self ? '' : `<button class="b sm" data-act="uban" data-id="${esc(u.id)}" data-v="${u.banned ? 0 : 1}">${u.banned ? 'Enable' : 'Disable'}</button>
-        <button class="b sm d" data-act="udel" data-id="${esc(u.id)}">Delete</button>
-        ${me.owner && !u.banned && (me.primaryOwner || (!u.owner && !u.superAdmin)) ? `<button class="b sm" data-act="uimp" data-id="${esc(u.id)}" title="Use the portal as this person for up to 1 hour">Sign in as</button>` : ''}`}`}</td></tr>`;
+
+/** One row per person: profiles (with or without a login yet) and logins that have no profile details. */
+function peopleRows() {
+  const S = hasPage('staff') || canData(), L = hasPage('users');
+  const users = L ? (ui.users || []) : [];
+  const rows = (S ? db.staff : []).map(s => ({ s, u: users.find(u => u.staffId === s.id) || null }));
+  users.filter(u => !u.staffId || !rows.some(r => r.s.id === u.staffId)).forEach(u => rows.push({ s: null, u }));
+  return rows.map(r => ({ ...r, name: r.s ? r.s.name : r.u.name, email: (r.s && r.s.email) || (r.u && r.u.email) || '' }));
+}
+function viewPeople() {
+  const S = hasPage('staff'), L = hasPage('users');
+  if (L && ui.users === null) loadUsers();
+  if (L && ui.roles === undefined) { ui.roles = null; loadRoles(); }
+  if (L && ui.audit === null && ui.showAudit) loadAudit();
+  if (L && !ui.users) return loadingHtml('People');
+  const q = ui.q.toLowerCase(), pf = ui.pf || '';
+  const all = peopleRows();
+  const list = all.filter(r => {
+    if (pf === 'nologin' ? r.u : pf === 'login' ? !r.u : pf ? !(r.u && r.u.roles.includes(pf)) : false) return false;
+    const s = r.s || {};
+    return !q || (r.name + ' ' + r.email + ' ' + (s.suburb || '') + ' ' + (s.postcode || '') + ' ' + (s.phone || '') + ' ' + (s.tags || []).join(' ') + ' ' + (r.u ? r.u.roles.map(roleName).join(' ') : '')).toLowerCase().includes(q);
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  const alerts = [];
+  if (S) db.staff.filter(s => s.active).forEach(s => (s.skills || []).forEach(k => { const l = licState(s, k); if (l.state === 'expired' || l.state === 'soon') alerts.push({ s, k, l }); }));
+  alerts.sort((a, b) => a.l.exp.localeCompare(b.l.exp));
+  const nExp = alerts.filter(a => a.l.state === 'expired').length, nSoon = alerts.length - nExp;
+  const noLogin = S ? db.staff.filter(s => !s.userId && s.email).length : 0;
+  const loginCell = r => {
+    const u = r.u;
+    if (!u) return r.s && r.s.userId ? '<span class="tag g">Login</span>' : L && r.s ? `<span class="tag w">No login yet</span> <button class="b sm p" data-act="ulogin" data-id="${esc(r.s.id)}" ${r.s.email ? '' : 'disabled title="Add an email address first (Edit)"'}>Issue login</button>` : '<span class="tag">No login</span>';
+    return `${(u.owner ? ['Owner'] : u.roles.map(roleName)).map(n => `<span class="tag ${u.role === 'admin' ? 'g' : ''}">${esc(n)}</span>`).join(' ')}
+      ${u.banned ? ' <span class="tag r">Disabled</span>' : u.mustChange ? ' <span class="tag w">Must set password</span>' : ''}
+      <div class="small mut">Last sign-in: ${u.lastSignIn ? esc(new Date(u.lastSignIn).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })) : 'never'}</div>`;
+  };
+  const rows = list.map(r => {
+    const s = r.s, u = r.u;
+    const lic = s ? (s.skills || []).map(k => { const l = licState(s, k); return `<span class="tag ${l.state === 'expired' ? 'r' : l.state === 'soon' ? 'w' : ''}" title="${l.exp ? 'Expires ' + fmtDMY(l.exp) : 'No expiry'}">${esc(k)}${l.exp ? ' ' + fmtDMY(l.exp) : ''}</span>`; }).join('') || '<span class="mut">-</span>' : '<span class="mut">-</span>';
+    const h = s ? weekHours(s.id, ui.week) : 0, c = s ? capOf(s) : 0;
+    const acts = [
+      s && S ? `<button class="b sm" data-act="editStaff" data-id="${esc(s.id)}">Edit</button>` : '',
+      !s && S && u ? `<button class="b sm" data-act="padd" data-id="${esc(u.id)}" title="Add phone, address, licences and availability for this person">Add details</button>` : '',
+      u && L && !locked(u) && u.id !== me.id ? `<button class="b sm p" data-act="uaccess" data-id="${esc(u.id)}" title="Roles, extra pages, password and sign-in">Access</button>` : '',
+      u && L && u.id === me.id ? '<span class="tag">You</span>' : '',
+    ].join(' ');
+    return `<tr>
+      <td><b>${esc(r.name)}</b>${s && !coords(s) ? ' <span class="tag w">no location</span>' : ''}${s && isCasual(s) ? ' <span class="tag">Casual</span>' : ''}<div class="small mut">${esc((s && s.phone) || '')} ${esc(r.email)}</div>${s ? (s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ') : ''}</td>
+      ${L ? `<td>${loginCell(r)}</td>` : `<td>${loginCell(r)}</td>`}
+      ${S ? `<td>${s ? esc(s.suburb || '') + (s.postcode ? ' ' + esc(s.postcode) : '') : '<span class="mut">-</span>'}</td><td>${lic}</td><td>${s ? availTags(s) : '<span class="mut">-</span>'}</td>
+      <td>${s ? `${fmtH(h)} / ${fmtH(c)}${h > c ? ' <span class="tag r">over</span>' : ''}` : '<span class="mut">-</span>'}</td>
+      <td>${s ? `<span class="tag ${s.active ? 'g' : ''}">${esc(statusText(s))}</span>` : '<span class="mut">-</span>'}</td>` : ''}
+      <td style="white-space:nowrap">${acts}</td></tr>`;
   }).join('');
-  const audit = ui.showAudit ? `<h3>Activity log (latest 150)</h3><div class="card" style="overflow:auto"><table><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th><th>Detail</th><th>IP</th></tr></thead><tbody>${(ui.audit || []).map(a => `<tr><td class="small">${esc(a.ts)}</td><td class="small">${esc(a.actor || '')}</td><td class="small">${esc(a.action)}</td><td class="small">${esc(a.detail || '')}</td><td class="small">${esc(a.ip || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Loading...</td></tr>'}</tbody></table></div>` : '';
-  return `<h2>Logins <span class="mut small">(${ui.users.length})</span></h2>
-    <div class="bar"><button class="b p" data-act="uadd">+ Issue a login</button>
-      <button class="b" data-act="ubulk" ${noLogin ? '' : 'disabled'}>Create logins for ${noLogin} volunteer${noLogin === 1 ? '' : 's'} with an email</button>
-      <button class="b" data-act="uaudit">${ui.showAudit ? 'Hide' : 'Show'} activity log</button></div>
-    <div class="card" style="overflow:auto"><table><thead><tr><th>Person</th><th>Access</th><th>Volunteer profile</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="small mut">Everyone signs in at <b>${esc(location.origin)}/login</b>. <b>Super admins</b> have the owner's powers: every page, page permissions and the Field Library. <b>Administrators</b> and <b>Volunteers</b> get the pages their role has in Settings &rarr; Page permissions, plus any extra pages you tick for them under <b>Access</b>. Volunteers can only ever be given team pages. Disabling a login signs the person out immediately.</p>${audit}`;
+  const roles = (ui.roles && ui.roles.roles) || [];
+  const filt = `<select data-chg="pfilt" aria-label="Show"><option value="">Everyone</option>${L ? roles.map(r => `<option value="${esc(r.id)}" ${pf === r.id ? 'selected' : ''}>Role: ${esc(r.name)}</option>`).join('') + `<option value="nologin" ${pf === 'nologin' ? 'selected' : ''}>No login yet</option><option value="login" ${pf === 'login' ? 'selected' : ''}>Has a login</option>` : ''}</select>`;
+  const audit = L && ui.showAudit ? `<h3>Activity log (latest 150)</h3><div class="card" style="overflow:auto"><table><thead><tr><th>Time (UTC)</th><th>Who</th><th>What</th><th>Detail</th><th>IP</th></tr></thead><tbody>${(ui.audit || []).map(a => `<tr><td class="small">${esc(a.ts)}</td><td class="small">${esc(a.actor || '')}</td><td class="small">${esc(a.action)}</td><td class="small">${esc(a.detail || '')}</td><td class="small">${esc(a.ip || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Loading...</td></tr>'}</tbody></table></div>` : '';
+  return `<h2>People <span class="mut small">(${all.length}${S ? '; ' + db.staff.filter(s => s.active).length + ' active' : ''})</span></h2>
+    <div class="bar"><input id="q" placeholder="Search name, email, suburb, tag, role" value="${esc(ui.q)}">${filt}
+      ${S ? '<button class="b p" data-act="editStaff">+ Add person</button>' : L ? '<button class="b p" data-act="uadd">+ Add person</button>' : ''}
+      ${L && S ? `<button class="b" data-act="ubulk" ${noLogin ? '' : 'disabled'} title="Issue a login (Volunteer role) to everyone who has an email but no login yet">Issue logins to ${noLogin} ${noLogin === 1 ? 'person' : 'people'}</button>` : ''}
+      ${S ? '<label class="b">Import CSV<input type="file" id="csvin" accept=".csv" hidden></label><button class="b" data-act="staffCsv">Export CSV</button>' : ''}
+      ${L ? `<button class="b" data-act="uaudit">${ui.showAudit ? 'Hide' : 'Show'} activity log</button>` : ''}</div>
+    ${alerts.length ? `<div class="card" style="margin-bottom:12px;padding:10px 14px"><div class="bar" style="margin-bottom:6px"><b>Licence alerts</b>${nExp ? `<span class="tag r">${nExp} expired</span>` : ''}${nSoon ? `<span class="tag w">${nSoon} expiring within 30 days</span>` : ''}</div>
+      ${alerts.map(a => `<div class="small"><span class="tag ${a.l.state === 'expired' ? 'r' : 'w'}">${a.l.state === 'expired' ? 'Expired' : 'Expiring'} ${fmtDMY(a.l.exp)}</span> <b>${esc(a.s.name)}</b> - ${esc(a.k)}</div>`).join('')}</div>` : ''}
+    <div class="card" style="overflow:auto"><table><thead><tr><th>Name</th><th>${L ? 'Roles and login' : 'Login'}</th>${S ? `<th>Suburb</th><th>Licences / qualifications (expiry)</th><th>Availability</th><th>Hours (${esc(fmtDate(ui.week))} week)</th><th>Status</th>` : ''}<th></th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="${S ? 8 : 3}" class="mut">No people${q || pf ? ' match' : ' yet'}.</td></tr>`}</tbody></table></div>
+    <p class="small mut">Each person is one record: their details and their login. Everyone signs in at <b>${esc(location.origin)}/login</b> and gets the pages of every role they hold${hasPage('roles') ? ' (plus any extra pages you tick under <b>Access</b>)' : ''}. Roles are set up in <b>Admin &rarr; Access roles</b>. To remove someone but keep their history, add an <b>Inactive</b> date in Edit. CSV import columns: Name, Suburb, Phone, Email (optional: Type = Casual, Rate, Joined as dd/mm/yyyy).</p>${audit}`;
 }
-const roleLabel = u => u.owner ? 'Owner' : u.role !== 'admin' ? 'Volunteer' : u.superAdmin ? 'Super admin' : 'Administrator';
-const levelOf = u => u.role !== 'admin' ? 'user' : u.superAdmin ? 'super_admin' : 'admin';
-// Logins this person cannot change: the owner's (unless you are the owner) and super admins' (unless you are a super admin).
-const locked = u => (u.owner && !me.primaryOwner) || (u.superAdmin && !me.owner);
-let accessInfo = null;
-async function loadAccess(userId) { return api('GET', '/api/admin/access' + (userId ? '?user=' + encodeURIComponent(userId) : '')); }
-function levelOptions(cur) {
-  return [me.owner || cur === 'super_admin' ? ['super_admin', 'Super admin - everything, incl. page permissions and Field Library'] : null,
-    ['admin', 'Administrator - the pages administrators get, plus any you tick'],
-    ['user', 'Volunteer - own profile and shifts, plus any team pages you tick']].filter(Boolean)
-    .map(([v, t]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(t)}</option>`).join('');
-}
-// Page checkboxes for one login. Pages their role already has are shown ticked and locked.
-function pagePicker(A, level, direct) {
-  if (!A) return me.owner ? '<p class="mut small">Loading pages...</p>' : '<p class="small mut">Only the owner or a super admin can give someone extra pages.</p>';
-  if (level === 'super_admin') return '<p class="small mut">Super admins see every page. Nothing to choose.</p>';
-  const viaRole = new Set(level === 'admin' ? A.role.admin : A.role.user);
-  const list = A.pages.filter(p => level === 'admin' || p.team);
-  return `<div class="checks">${list.map(p => viaRole.has(p.key)
-    ? `<label title="Every ${level === 'admin' ? 'administrator' : 'login'} has this page (change it in Settings &rarr; Page permissions)"><input type="checkbox" checked disabled> ${esc(p.label)} <span class="mut small">(${level === 'admin' ? 'all admins' : 'everyone'})</span></label>`
-    : `<label><input type="checkbox" class="pgpick" value="${esc(p.key)}" ${direct.includes(p.key) ? 'checked' : ''}> ${esc(p.label)}</label>`).join('')}</div>`;
-}
-const pickedPages = m => [...m.querySelectorAll('.pgpick:checked')].map(i => i.value);
-function staffOptions(cur) {
-  return `<option value="">- not linked -</option>${db.staff.filter(s => !s.userId || s.id === cur).sort((a, b) => a.name.localeCompare(b.name)).map(s => `<option value="${esc(s.id)}" ${s.id === cur ? 'selected' : ''}>${esc(s.name)}${s.email ? ' (' + esc(s.email) + ')' : ''}</option>`).join('')}`;
-}
-// Issue a login. preset.staff = a volunteer profile to link (from that volunteer's Edit screen).
+
+// Add a person without profile details (only for someone who can issue logins but not edit profiles).
 async function addLoginModal(preset = {}) {
   const st = preset.staff;
-  let level = st ? 'user' : 'admin', A = null;
-  const m = modal(`<h2>Issue a login</h2><div class="grid2">
+  if (ui.roles === undefined || ui.roles === null) await loadRoles();
+  let R = [st ? 'volunteer' : 'volunteer'], A = null;
+  const m = modal(`<h2>${st ? 'Issue a login: ' + esc(st.name) : 'Add person'}</h2><div class="grid2">
     <label>Name<input id="u_name" autocomplete="off" value="${esc(st ? st.name : '')}"></label><label>Email<input id="u_email" type="email" autocomplete="off" value="${esc(st ? st.email || '' : '')}"></label>
-    <label class="full">Role<select id="u_role">${levelOptions(level)}</select></label>
-    <label class="full">Volunteer profile<select id="u_staff">${staffOptions(st ? st.id : '')}</select></label>
-    <div class="full fld">Pages<div id="u_pages" style="margin-top:4px"></div></div></div>
+    <div class="full fld">Roles - tick one or more<div id="u_roles" style="margin-top:4px"></div></div>
+    ${hasPage('roles') ? '<div class="full fld">Extra pages (optional)<div id="u_pages" style="margin-top:4px"></div></div>' : ''}</div>
     <p class="small mut">They get a one-time temporary password (shown next) and must choose their own at first sign-in. No email is sent.</p>
     <div class="acts"><button class="b" id="u_x">Cancel</button><button class="b p" id="u_ok">Create login</button></div>`, true);
-  const paint = () => { const keep = pickedPages(m); $('#u_pages', m).innerHTML = pagePicker(A, level, keep); };
-  paint();
-  if (me.owner) loadAccess('').then(a => { A = a; paint(); }).catch(e => toast(e.message));
-  $('#u_role', m).onchange = e => { level = e.target.value; paint(); };
+  const paintP = () => { const el = $('#u_pages', m); if (el) { const keep = pickedPages(m); el.innerHTML = pagePicker(A, R, keep); } };
+  $('#u_roles', m).innerHTML = rolePicker(R, 'u_role');
+  paintP();
+  if (hasPage('roles')) loadAccess('').then(a => { A = a; paintP(); }).catch(e => toast(e.message));
+  $('#u_roles', m).addEventListener('change', () => { R = pickedRoles(m, 'u_role'); paintP(); });
   $('#u_x', m).onclick = closeModal;
-  $('#u_staff', m).onchange = e => { const s = db.staff.find(x => x.id === e.target.value); if (s) { if (!$('#u_name', m).value) $('#u_name', m).value = s.name; if (!$('#u_email', m).value) $('#u_email', m).value = s.email || ''; } };
   $('#u_ok', m).onclick = async () => {
-    const name = $('#u_name', m).value.trim(), staffId = $('#u_staff', m).value;
-    if (level === 'super_admin' && !confirm(`Make ${name || 'this person'} a SUPER ADMIN? They will be able to see everything, change page permissions and issue other super admins.`)) return;
+    const name = $('#u_name', m).value.trim();
+    if (!R.length) return alert('Tick at least one role.');
+    if (R.includes('super_admin') && !confirm(`Make ${name || 'this person'} a SUPER ADMIN? They will be able to see and change everything, including access roles.`)) return;
     try {
       await flushSave();
-      const r = await api('POST', '/api/admin/users', { name, email: $('#u_email', m).value, role: level, staffId, pages: me.owner ? pickedPages(m) : [] });
-      if (staffId) { const s = db.staff.find(x => x.id === staffId); if (s) { s.userId = r.id; snap.staff.set(s.id, JSON.stringify(s)); } }
-      ui.users = null; await loadAll(false); render();
+      const r = await api('POST', '/api/admin/users', { name, email: $('#u_email', m).value, roles: R, staffId: st ? st.id : '', pages: hasPage('roles') ? pickedPages(m) : [] });
+      if (st) { const s = db.staff.find(x => x.id === st.id); if (s) { s.userId = r.id; snap.staff.set(s.id, JSON.stringify(s)); } }
+      ui.users = null; ui.roles = undefined; if (canData()) await loadAll(false); render();
       tempModal('Login created', [{ name, email: r.email, tempPassword: r.tempPassword }]);
     } catch (e) { alert(e.message); }
   };
 }
-// Role, pages and linked volunteer profile for an existing login.
+// Roles, extra pages and the login itself (password, disable, delete, sign in as) for one person.
 async function accessModal(id) {
   const u = (ui.users || []).find(x => x.id === id); if (!u) return;
-  let level = levelOf(u), A = null, direct = [];
-  const self = u.id === me.id;
-  const m = modal(`<h2>Access: ${esc(u.name)}</h2><p class="small mut" style="margin-top:0">${esc(u.email)}</p><div class="grid2">
-    <label class="full">Role<select id="x_role" ${self || u.owner ? 'disabled' : ''}>${levelOptions(level)}</select></label>
-    <label class="full">Volunteer profile<select id="x_staff">${staffOptions(u.staffId || '')}</select></label>
-    <div class="full fld">Pages<div id="x_pages" style="margin-top:4px"></div></div></div>
-    <p class="small mut">A role change signs them out so it applies straight away. Page changes apply on their next click.</p>
+  if (!ui.roles) await loadRoles();
+  let R = [...u.roles], A = null, direct = [];
+  const m = modal(`<h2>Access: ${esc(u.name)}</h2><p class="small mut" style="margin-top:0">${esc(u.email)} &middot; ${u.banned ? '<span class="tag r">Disabled</span>' : u.mustChange ? '<span class="tag w">Must set password</span>' : '<span class="tag g">Active</span>'} &middot; last sign-in ${u.lastSignIn ? esc(new Date(u.lastSignIn).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })) : 'never'}</p>
+    <div class="grid2"><div class="full fld">Roles - they get the pages of every role ticked${u.owner ? '' : `<div id="x_roles" style="margin-top:4px"></div>`}${u.owner ? '<p class="small mut">The owner always has everything.</p>' : ''}</div>
+    ${hasPage('roles') && !u.owner ? '<div class="full fld">Extra pages for this person only<div id="x_pages" style="margin-top:4px"></div></div>' : ''}</div>
+    <p class="small mut">Moving between a volunteer and an admin role signs them out so it applies straight away. Page changes apply on their next click.</p>
+    <div class="bar" style="margin-top:10px"><b>Login</b><button class="b sm" data-act="ureset" data-id="${esc(u.id)}">Reset password</button>
+      <button class="b sm" data-act="uban" data-id="${esc(u.id)}" data-v="${u.banned ? 0 : 1}">${u.banned ? 'Enable login' : 'Disable login'}</button>
+      ${hasPage('impersonate') && !u.banned && (me.primaryOwner || (!u.owner && !u.superAdmin)) ? `<button class="b sm" data-act="uimp" data-id="${esc(u.id)}" title="Use the portal as this person for up to 1 hour">Sign in as</button>` : ''}
+      <button class="b sm d" data-act="udel" data-id="${esc(u.id)}">Delete login</button></div>
     <div class="acts"><button class="b" id="x_x">Cancel</button><button class="b p" id="x_ok">Save</button></div>`, true);
-  const paint = () => { const keep = A ? (m.querySelector('.pgpick') ? pickedPages(m) : direct) : []; $('#x_pages', m).innerHTML = u.owner ? '<p class="small mut">The owner sees every page.</p>' : pagePicker(A, level, keep); };
-  paint();
-  if (me.owner) loadAccess(u.id).then(a => { A = a; direct = a.direct; paint(); }).catch(e => toast(e.message));
-  $('#x_role', m).onchange = e => { level = e.target.value; paint(); };
+  const paintP = () => { const el = $('#x_pages', m); if (el) el.innerHTML = pagePicker(A, R, A ? (m.querySelector('.pgpick') ? pickedPages(m) : direct) : []); };
+  if ($('#x_roles', m)) { $('#x_roles', m).innerHTML = rolePicker(R, 'x_role'); $('#x_roles', m).addEventListener('change', () => { R = pickedRoles(m, 'x_role'); paintP(); }); }
+  paintP();
+  if (hasPage('roles') && !u.owner) loadAccess(u.id).then(a => { A = a; direct = a.direct; paintP(); }).catch(e => toast(e.message));
+  m.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => closeModal()));
   $('#x_x', m).onclick = closeModal;
   $('#x_ok', m).onclick = async () => {
-    const staffId = $('#x_staff', m).value;
     try {
-      if (!self && !u.owner && level !== levelOf(u)) {
-        if (!confirm(`Change ${u.name} to ${level === 'super_admin' ? 'a SUPER ADMIN (everything)' : level === 'admin' ? 'an administrator' : 'a volunteer'}?`)) return;
-        await api('POST', `/api/admin/users/${id}/role`, { role: level });
-      }
-      if (me.owner && A && !u.owner && level !== 'super_admin') await api('PUT', `/api/admin/access/${id}`, { pages: pickedPages(m) });
-      if (staffId !== (u.staffId || '')) {
-        await flushSave();
-        await api('POST', `/api/admin/users/${id}/link`, { staffId });
-        await loadAll(true);
+      if (!u.owner) {
+        if (!R.length) return alert('Tick at least one role.');
+        const was = [...u.roles].sort().join(), now = [...R].sort().join();
+        if (was !== now) {
+          if (R.includes('super_admin') !== u.roles.includes('super_admin') && !confirm(R.includes('super_admin') ? `Make ${u.name} a SUPER ADMIN (everything)?` : `Remove Super admin from ${u.name}?`)) return;
+          await api('PUT', `/api/admin/users/${encodeURIComponent(id)}/roles`, { roles: R });
+        }
+        if (hasPage('roles') && A && !R.includes('super_admin')) await api('PUT', `/api/admin/access/${encodeURIComponent(id)}`, { pages: pickedPages(m) });
       }
       closeModal(); toast('Access saved');
     } catch (e) { alert(e.message); }
-    ui.users = null; ui.perms = undefined; render();
+    ui.users = null; ui.roles = undefined; render();
   };
 }
 async function userAction(d) {
@@ -4398,36 +4455,95 @@ async function userAction(d) {
       const ban = d.v === '1'; if (ban && !confirm(`Disable ${nm}? They are signed out immediately and cannot sign in until re-enabled.`)) return;
       await api('POST', `/api/admin/users/${d.id}/ban`, { banned: ban }); toast(ban ? 'Login disabled' : 'Login enabled');
     } else if (d.act === 'udel') {
-      if (!confirm(`Delete the login for ${nm}? The volunteer profile is kept.`)) return;
-      await api('DELETE', `/api/admin/users/${d.id}`); await loadAll(true);
+      if (!confirm(`Delete the login for ${nm}? Their details and history are kept, and you can issue a new login later.`)) return;
+      await api('DELETE', `/api/admin/users/${d.id}`); if (canData()) await loadAll(true);
     }
   } catch (e) { alert(e.message); }
   ui.users = null; ui.audit = null; render();
 }
 async function bulkLogins() {
   const n = db.staff.filter(s => !s.userId && s.email).length;
-  if (!confirm(`Create a login for ${n} volunteer(s) who have an email address but no login yet? You will be shown their temporary passwords once.`)) return;
+  if (!confirm(`Issue a login (Volunteer role) to ${n} ${n === 1 ? 'person' : 'people'} who have an email address but no login yet? You will be shown their temporary passwords once.`)) return;
   try {
     await flushSave();
     const r = await api('POST', '/api/admin/users/bulk', {});
-    await loadAll(true); ui.tab = 'users'; ui.users = null; render();
+    await loadAll(true); ui.tab = 'people'; ui.users = null; render();
     if (r.created.length) tempModal(`${r.created.length} login(s) created`, r.created);
-    if (r.more) alert('More volunteers still need logins - press the button again to create the next batch.');
-    if (r.more) alert('More volunteers still need logins - press the button again to create the next batch.');
+    if (r.more) alert('More people still need logins - press the button again to issue the next batch.');
     if (r.skipped.length) alert('Skipped:\n' + r.skipped.map(s => `${s.name} (${s.email}): ${s.reason}`).join('\n'));
   } catch (e) { alert(e.message); }
 }
 async function staffLoginBtn(o, m) {
   const email = $('#f_email', m).value.trim();
-  if (email !== (o.email || '')) return alert('Save the new email address first (press Save), then re-open this person to create the login.');
+  if (email !== (o.email || '')) return alert('Save the new email address first (press Save), then re-open this person to issue the login.');
   if (!email) return alert('Add an email address for this person first.');
   try { await flushSave(); } catch (e) { return alert(e.message); }
-  addLoginModal({ staff: o }); // pick their role and pages, linked to this profile
+  addLoginModal({ staff: o });
 }
 async function staffResetBtn(o) {
   if (!confirm(`Reset the password for ${o.name}? They will be signed out everywhere.`)) return;
   try { await flushSave(); await loadUsers(); const u = ui.users.find(x => x.staffId === o.id); if (!u) return alert('Login not found.'); const r = await api('POST', `/api/admin/users/${u.id}/reset`, {}); closeModal(); tempModal('Password reset', [{ name: o.name, email: r.email, tempPassword: r.tempPassword }]); }
   catch (e) { alert(e.message); }
+}
+// A login with no profile details yet: create the details and link them.
+async function addDetailsFor(userId) {
+  const u = (ui.users || []).find(x => x.id === userId); if (!u) return;
+  const rec = { id: uid(), name: u.name, suburb: '', postcode: '', phone: '', email: u.email, active: true, capOverride: '', skills: [], expiry: {}, wk: {}, notes: '', type: 'Volunteer', rate: '', joined: TODAY(), history: [], tags: [], emergency: { name: '', phone: '', relation: '' }, custom: {}, preferredName: '', address: '' };
+  if (db.staff.some(x => x.name.toLowerCase() === rec.name.toLowerCase())) rec.name += ' (' + u.email.split('@')[0] + ')';
+  db.staff.push(rec); save();
+  try { await flushSave(); await api('POST', `/api/admin/users/${encodeURIComponent(u.id)}/link`, { staffId: rec.id }); await loadAll(true); ui.users = null; render(); editStaff(rec.id); }
+  catch (e) { alert(e.message); }
+}
+
+/* ---- Admin -> Access roles ---- */
+function viewRoles() {
+  if (ui.roles === undefined) { ui.roles = null; loadRoles(); }
+  if (!ui.roles) return loadingHtml('Access roles');
+  const R = ui.roles;
+  if (R.error) return '<h2>Access roles</h2>' + errHtml(R.error);
+  const label = k => (R.pages.find(p => p.key === k) || { label: k }).label;
+  const rows = R.roles.map(r => `<tr><td><b>${esc(r.name)}</b>${r.builtin ? ' <span class="tag">built-in</span>' : ''}<div class="small mut">${esc(r.description || '')}</div></td>
+    <td><span class="tag ${r.admin ? 'g' : ''}">${r.admin ? 'Admin' : 'Volunteer'}</span></td><td>${r.members}</td>
+    <td class="small">${r.pages.includes('*') ? '<b>Everything</b>' : r.pages.map(k => `<span class="tag ${R.pages.find(p => p.key === k && p.perm) ? 'w' : ''}">${esc(label(k).split(':')[0].split(' (')[0])}</span>`).join(' ') || '<span class="mut">No pages</span>'}</td>
+    <td style="white-space:nowrap">${R.can_edit && r.id !== 'super_admin' ? `<button class="b sm" data-act="roleedit" data-id="${esc(r.id)}">Edit</button>${r.builtin ? '' : ` <button class="b sm d" data-act="roledel" data-id="${esc(r.id)}">Delete</button>`}` : ''}</td></tr>`).join('');
+  return `<h2>Access roles</h2>
+    <div class="bar">${R.can_edit ? '<button class="b p" data-act="roleedit">+ New role</button>' : ''}<span class="sp"></span><button class="b" data-act="tab" data-tab="people">Give people roles in People</button></div>
+    <div class="card" style="overflow:auto"><table><thead><tr><th>Role</th><th>Login type</th><th>People</th><th>Pages and permissions</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="small mut">A person can hold several roles and gets everything any of them gives. <b>Admin</b> roles can include admin-only pages; volunteer roles can only include team pages. Amber tags are powers (access roles, Field Library, backups, Sign in as); only the owner or a super admin can put those in a role. People with no role get the built-in Administrator or Volunteer role. Changes apply on their next click.</p>`;
+}
+function roleEdit(id) {
+  const R = ui.roles, ex = id ? R.roles.find(r => r.id === id) : null;
+  let adm = ex ? ex.admin : false;
+  const m = modal(`<h2>${ex ? 'Edit role' : 'New role'}</h2><div class="grid2">
+    <label>Name<input id="r_n" maxlength="60" value="${esc(ex ? ex.name : '')}"></label><label>Order (lowest first)<input id="r_s" type="number" value="${esc(ex ? ex.sort : 10)}"></label>
+    <label class="full">Description<input id="r_d" maxlength="300" value="${esc(ex ? ex.description : '')}"></label>
+    <label class="full" style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:14px;justify-content:flex-start"><input type="checkbox" id="r_a" ${adm ? 'checked' : ''} ${ex && ex.builtin ? 'disabled' : ''}> Admin role (holders sign in as administrators and can be given admin-only pages)</label>
+    <div class="full fld">Pages<div id="r_p" style="margin-top:4px"></div></div>
+    <div class="full fld">Permissions<div id="r_q" style="margin-top:4px"></div></div></div>
+    <div class="acts"><button class="b" id="r_x">Cancel</button><button class="b p" id="r_ok">Save role</button></div>`, true);
+  const cur = () => m.querySelector('.rpick') ? [...m.querySelectorAll('.rpick:checked')].map(i => i.value) : (ex ? ex.pages : []);
+  const paint = () => {
+    const sel = cur();
+    const box = p => { const off = (!adm && !p.team) || (p.perm && !me.owner); return `<label ${off ? `title="${!adm && !p.team ? 'Admin roles only' : 'Only the owner or a super admin can give this'}"` : ''}><input type="checkbox" class="rpick" value="${esc(p.key)}" ${sel.includes(p.key) && !(!adm && !p.team) ? 'checked' : ''} ${off ? 'disabled' : ''}> ${esc(p.label)}</label>`; };
+    $('#r_p', m).innerHTML = `<div class="checks">${R.pages.filter(p => !p.perm).map(box).join('')}</div>`;
+    $('#r_q', m).innerHTML = `<div class="checks">${R.pages.filter(p => p.perm).map(box).join('')}</div>`;
+  };
+  paint();
+  $('#r_a', m).onchange = e => { adm = e.target.checked; paint(); };
+  $('#r_x', m).onclick = closeModal;
+  $('#r_ok', m).onclick = async () => {
+    const name = $('#r_n', m).value.trim(); if (!name) return alert('Enter a role name.');
+    // Keep powers already in the role when you cannot change them (the server checks this too).
+    const pages = cur().concat(ex && !me.owner ? ex.pages.filter(k => R.pages.some(p => p.key === k && p.perm)) : []);
+    try { await api('POST', '/api/admin/roles/save', { id: ex ? ex.id : '', name, description: $('#r_d', m).value, admin: adm, sort: Number($('#r_s', m).value), pages: [...new Set(pages)] }); closeModal(); toast('Role saved'); ui.roles = undefined; ui.users = null; render(); }
+    catch (e) { alert(e.message); }
+  };
+}
+async function roleDel(id) {
+  const r = ui.roles.roles.find(x => x.id === id); if (!r) return;
+  if (!confirm(`Delete the role "${r.name}"?${r.members ? ` ${r.members} ${r.members === 1 ? 'person loses' : 'people lose'} it (anyone left with no role gets the Volunteer role).` : ''}`)) return;
+  try { await api('DELETE', `/api/admin/roles/${encodeURIComponent(id)}`); toast('Role deleted'); } catch (e) { alert(e.message); }
+  ui.roles = undefined; ui.users = null; render();
 }
 
 async function boot() {
@@ -5164,45 +5280,14 @@ const DEMO_STAFF = [
   ['Demo - Zoe Kim', 'Ipswich', ['Blue Card']], ['Demo - Noah Brown', 'Springfield', []],
   ['Demo - Ella Wright', 'Toowong', ['Blue Card']], ['Demo - Jack Lee', 'Mount Gravatt', ["Driver's licence"]]
 ];
-function viewStaff() {
-  const q = ui.q.toLowerCase();
-  const list = db.staff.filter(s => !q || (s.name + ' ' + s.suburb + ' ' + (s.postcode || '') + ' ' + (s.phone || '') + ' ' + (s.email || '') + ' ' + (s.tags || []).join(' ')).toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
-  const sts = sortedShiftTypes();
-  const alerts = [];
-  db.staff.filter(s => s.active).forEach(s => (s.skills || []).forEach(k => { const l = licState(s, k); if (l.state === 'expired' || l.state === 'soon') alerts.push({ s, k, l }); }));
-  alerts.sort((a, b) => a.l.exp.localeCompare(b.l.exp));
-  const nExp = alerts.filter(a => a.l.state === 'expired').length, nSoon = alerts.length - nExp;
-  const rows = list.map(s => {
-    const h = weekHours(s.id, ui.week), c = capOf(s);
-    const lic = (s.skills || []).map(k => { const l = licState(s, k); return `<span class="tag ${l.state === 'expired' ? 'r' : l.state === 'soon' ? 'w' : ''}" title="${l.exp ? 'Expires ' + fmtDMY(l.exp) : 'No expiry'}">${esc(k)}${l.exp ? ' ' + fmtDMY(l.exp) : ''}</span>`; }).join('') || '<span class="mut">-</span>';
-    return `<tr>
-    <td><b>${esc(s.name)}</b>${!coords(s) ? ' <span class="tag w">no location</span>' : ''}${isCasual(s) ? ' <span class="tag">Casual</span>' : ''}<div class="small mut">${esc(s.phone || '')} ${esc(s.email || '')}</div>${s.userId ? '<span class="tag g" title="Can sign in to the portal">Login</span> ' : ''}${(s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</td>
-    <td>${esc(s.suburb)}${s.postcode ? ' ' + esc(s.postcode) : ''}</td>
-    <td>${s.joined ? esc(fmtDMY(s.joined)) : '<span class="mut">-</span>'}</td>
-    <td>${lic}</td>
-    <td>${availTags(s)}</td>
-    <td>${fmtH(h)} / ${fmtH(c)}${h > c ? ' <span class="tag r">over</span>' : ''}</td>
-    <td><span class="tag ${s.active ? 'g' : ''}">${esc(statusText(s))}</span></td>
-    <td><button class="b sm" data-act="editStaff" data-id="${s.id}">Edit</button></td></tr>`;
-  }).join('');
-  return `<h2>Volunteers <span class="mut small">(${db.staff.length}; ${db.staff.filter(s => s.active).length} active)</span></h2>
-    <div class="bar"><input id="q" placeholder="Search name, suburb, phone, email, tag" value="${esc(ui.q)}">
-      <button class="b p" data-act="editStaff">+ Add volunteer</button>
-      <label class="b">Import CSV<input type="file" id="csvin" accept=".csv" hidden></label>
-      <button class="b" data-act="staffCsv">Export CSV</button>
-      <span class="sp"></span><span class="small mut">Hours shown for ${esc(fmtDate(ui.week))} week</span></div>
-    ${alerts.length ? `<div class="card" style="margin-bottom:12px;padding:10px 14px"><div class="bar" style="margin-bottom:6px"><b>Licence alerts</b>${nExp ? `<span class="tag r">${nExp} expired</span>` : ''}${nSoon ? `<span class="tag w">${nSoon} expiring within 30 days</span>` : ''}</div>
-      ${alerts.map(a => `<div class="small"><span class="tag ${a.l.state === 'expired' ? 'r' : 'w'}">${a.l.state === 'expired' ? 'Expired' : 'Expiring'} ${fmtDMY(a.l.exp)}</span> <b>${esc(a.s.name)}</b> - ${esc(a.k)}</div>`).join('')}</div>` : ''}
-    <div class="card"><table><thead><tr><th>Name</th><th>Suburb</th><th>Joined</th><th>Licences / qualifications (expiry)</th><th>Availability</th><th>Hours (week)</th><th>Status</th><th></th></tr></thead>
-    <tbody>${rows || `<tr><td colspan="8" class="mut">No volunteers${q ? ' match your search' : ' yet'}.</td></tr>`}</tbody></table></div>
-    <p class="small mut">To remove someone but keep their history, add an <b>Inactive</b> date in Edit (add a <b>Reactivated</b> date if they return). Use <b>Delete</b> inside Edit to remove them completely. CSV import columns: Name, Suburb, Phone, Email (optional: Type = Casual, Rate, Joined as dd/mm/yyyy).</p>`;
-}
 function editStaff(id) {
   const o = id ? stById(id) : null;
   const s = o ? { ...o, history: (o.history || []).map(x => ({ ...x })), skills: [...(o.skills || [])], wk: { ...(o.wk || {}) }, expiry: { ...(o.expiry || {}) }, postcode: o.postcode || '', tags: [...(o.tags || [])], emergency: { name: '', phone: '', relation: '', ...(o.emergency || {}) }, custom: { ...(o.custom || {}) } } : { name: '', suburb: '', postcode: '', phone: '', email: '', active: true, capOverride: '', skills: [], expiry: {}, wk: {}, notes: '', type: 'Volunteer', rate: '', joined: TODAY(), history: [], tags: [], emergency: { name: '', phone: '', relation: '' }, custom: {}, preferredName: '', address: '' };
   const sts = sortedShiftTypes();
   let H = s.history.map(x => ({ ...x }));
-  const m = modal(`<h2>${o ? 'Edit' : 'Add'} volunteer</h2><div class="grid2">
+  const canLogin = hasPage('users');
+  if (canLogin && !o && !ui.roles) loadRoles().then(() => { const el = $('#f_roles'); if (el) el.innerHTML = rolePicker(['volunteer'], 'f_role'); });
+  const m = modal(`<h2>${o ? 'Edit' : 'Add'} person</h2><div class="grid2">
     <label>Name<input id="f_name" value="${esc(s.name)}"></label>
     <label>Joining date<input id="f_join" type="date" value="${esc(s.joined || '')}"></label>
     ${suburbFieldsHtml(s)}
@@ -5229,17 +5314,18 @@ function editStaff(id) {
     <div class="full fld">Status now: <b id="st_now" style="color:var(--txt)"></b> - add a dated entry whenever they become Inactive or are Reactivated (all entries are kept as history)
       <div id="h_rows"></div>
       <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="b sm" id="h_in">+ Inactive date</button><button type="button" class="b sm" id="h_re">+ Reactivated date</button></div></div>
-    <div class="full fld">Portal login
-      ${!o ? '<div class="small mut" style="margin-top:4px">Save this person first, then re-open them to create a login (or use Logins &rarr; Create logins).</div>'
-        : o.userId ? '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px"><span class="tag g">Has a login</span><button type="button" class="b sm" id="lg_reset">Reset password</button><button type="button" class="b sm" id="lg_open">Manage in Logins</button></div>'
-        : '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px"><span class="tag">No login</span><button type="button" class="b sm p" id="lg_new">Create login</button></div>'}</div>
+    <div class="full fld">Login and roles
+      ${!o && canLogin ? `<label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:14px;justify-content:flex-start;margin-top:4px"><input type="checkbox" id="f_issue" checked> Issue their login now (needs an email address)</label><div id="f_roles" style="margin-top:4px">${rolePicker(['volunteer'], 'f_role')}</div>`
+        : !o ? '<div class="small mut" style="margin-top:4px">Someone who can issue logins gives this person their login and roles.</div>'
+        : o.userId ? '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px"><span class="tag g">Has a login</span>' + (canLogin ? '<button type="button" class="b sm" id="lg_reset">Reset password</button><button type="button" class="b sm" id="lg_open">Roles and access</button>' : '') + '</div>'
+        : `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px"><span class="tag w">No login yet</span>${canLogin ? '<button type="button" class="b sm p" id="lg_new">Issue login</button>' : ''}</div>`}</div>
     <label class="full">Notes (admins only - volunteers never see these)<textarea id="f_notes" rows="2">${esc(s.notes)}</textarea></label></div>
     <div class="acts">${o ? '<button class="b d l" id="f_del">Delete</button>' : ''}<button class="b" id="f_x">Cancel</button><button class="b p" id="f_ok">Save</button></div>`);
   wireSuburb(m);
   m.querySelectorAll('[data-addtag]').forEach(b => b.onclick = () => { const i = $('#f_tags', m), cur = i.value.split(',').map(x => x.trim()).filter(Boolean); if (!cur.some(x => x.toLowerCase() === b.dataset.addtag.toLowerCase())) cur.push(b.dataset.addtag); i.value = cur.join(', '); });
   if (o && $('#lg_new', m)) $('#lg_new', m).onclick = () => staffLoginBtn(o, m);
   if (o && $('#lg_reset', m)) $('#lg_reset', m).onclick = () => staffResetBtn(o);
-  if (o && $('#lg_open', m)) $('#lg_open', m).onclick = () => { closeModal(); ui.tab = 'users'; ui.users = null; render(); };
+  if (o && $('#lg_open', m)) $('#lg_open', m).onclick = async () => { closeModal(); try { await flushSave(); await loadUsers(); } catch (e) { return alert(e.message); } const u = (ui.users || []).find(x => x.staffId === o.id); if (u) accessModal(u.id); else alert('Login not found.'); };
   const paintSt = () => { $('#st_now', m).textContent = statusText({ history: H, active: s.active }); };
   const paintH = () => {
     $('#h_rows', m).innerHTML = H.map((h, i) => `<div class="licrow"><select data-hi="${i}" data-k="type"><option ${h.type === 'Inactive' ? 'selected' : ''}>Inactive</option><option ${h.type === 'Reactivated' ? 'selected' : ''}>Reactivated</option></select><input type="date" data-hi="${i}" data-k="date" value="${esc(h.date)}"><button type="button" class="b sm d" data-hdel="${i}" title="Remove entry">&times;</button></div>`).join('') || '<span class="mut small">No entries.</span>';
@@ -5290,10 +5376,23 @@ function editStaff(id) {
       preferredName: $('#f_pref', m).value.trim(), address: $('#f_addr', m).value.trim(),
       emergency: { name: $('#f_en', m).value.trim(), phone: $('#f_ep', m).value.trim(), relation: $('#f_er', m).value.trim() }, tags, custom
     });
+    const issue = !o && canLogin && $('#f_issue', m) && $('#f_issue', m).checked, roles = issue ? pickedRoles(m, 'f_role') : [];
+    if (issue && !rec.email) return alert('Add an email address to issue their login, or untick "Issue their login now".');
+    if (issue && !roles.length) return alert('Tick at least one role.');
+    if (issue && roles.includes('super_admin') && !confirm(`Make ${name} a SUPER ADMIN? They will be able to see and change everything.`)) return;
     if (!o) db.staff.push(rec);
     if (!hs.length && hadHist) rec.active = true;
     syncActive();
     save(); closeModal(); render(); toast('Saved');
+    if (issue) (async () => {
+      try {
+        await flushSave();
+        const r = await api('POST', '/api/admin/users', { name, email: rec.email, roles, staffId: rec.id });
+        rec.userId = r.id; snap.staff.set(rec.id, JSON.stringify(rec));
+        ui.users = null; ui.roles = undefined; render();
+        tempModal('Login created', [{ name, email: r.email, tempPassword: r.tempPassword }]);
+      } catch (e) { alert('Saved, but the login was not issued: ' + e.message + '\nUse "Issue login" on their row to try again.'); }
+    })();
   };
 }
 function importStaffCSV(file) {
@@ -5603,30 +5702,7 @@ function reviewCSV() {
 
 /* ============================ SETTINGS ============================ */
 function viewLabs() {
-  return '<h2>Private</h2><div class="card" style="padding:14px"><p>This page is only visible to the people you choose in <b>Settings &rarr; Page permissions</b>. Nothing is here yet.</p></div>';
-}
-async function loadPerms() { try { ui.perms = await api('GET', '/api/admin/pages'); } catch (e) { ui.perms = { pages: [], access: {}, admins: [] }; } if (ui.tab === 'settings') render(); }
-async function savePerm(page) {
-  const a = ui.perms.access[page];
-  try { await api('PUT', '/api/admin/pages', { page, mode: a.mode, users: a.users }); toast('Permissions saved'); }
-  catch (e) { alert(e.message); ui.perms = undefined; render(); }
-}
-function permCard() {
-  if (!me.owner) return '';
-  if (ui.perms === undefined) { ui.perms = null; loadPerms(); }
-  if (!ui.perms) return '<h3>Page permissions</h3><p class="mut">Loading...</p>';
-  const P = ui.perms, others = P.admins.filter(x => !x.owner), everyone = (P.people || []).filter(x => !x.owner);
-  const rows = P.pages.map(p => {
-    const a = P.access[p.key] || { mode: 'owner', users: [] };
-    const list = p.team ? everyone : others;
-    const lab = x => esc(x.name) + (p.team && x.role !== 'admin' ? ' (volunteer)' : '');
-    return `<tr><td><b>${esc(p.label)}</b></td><td><select data-chg="pgmode" data-page="${esc(p.key)}">
-      <option value="owner" ${a.mode === 'owner' ? 'selected' : ''}>Only owner and super admins</option><option value="admins" ${a.mode === 'admins' ? 'selected' : ''}>All administrators</option>${p.team ? `<option value="all" ${a.mode === 'all' ? 'selected' : ''}>Everyone with a login (admins + volunteers)</option>` : ''}<option value="selected" ${a.mode === 'selected' ? 'selected' : ''}>${p.team ? 'Selected people' : 'Selected administrators'}</option></select>
-      ${a.mode === 'selected' ? `<div class="checks" style="margin-top:6px">${list.map(x => `<label><input type="checkbox" data-chg="pguser" data-page="${esc(p.key)}" data-uid="${esc(x.id)}" ${a.users.includes(x.id) ? 'checked' : ''}> ${lab(x)}</label>`).join('') || `<span class="mut small">No other ${p.team ? 'people' : 'administrators'} yet.</span>`}</div>` : ''}</td></tr>`;
-  }).join('');
-  return `<h3>Page permissions</h3><div class="card" style="padding:14px;overflow-x:auto"><p class="small mut" style="margin-top:0">Choose who can open each page. The owner and super admins always see everything. To give one person extra pages, use <b>Logins &rarr; Access</b>. Changes apply immediately, and the server enforces them: people without a page cannot load its data or use its features, and without <b>Volunteers</b> they only see names and rosters, not contact details or notes.</p>
-    <p class="small mut">Volunteers start with Gate, My profile and Training only.</p>
-    <table><thead><tr><th>Page</th><th>Who can open it</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return '<h2>Private</h2><div class="card" style="padding:14px"><p>This page is only visible to people whose access role includes it (<b>Admin &rarr; Access roles</b>). Nothing is here yet.</p></div>';
 }
 function viewSettings() {
   const st = db.settings, rec = recurringTypes(), one = st.shiftTypes.filter(isOneOff).sort((a, b) => a.date.localeCompare(b.date));
@@ -5653,7 +5729,6 @@ function viewSettings() {
   <p class="small mut" style="margin-top:-6px">Each repeating shift appears every week, only at the facilities shown under "Runs at".</p>
   <div class="bar"><button class="b" data-act="addSht">+ Add repeating shift</button></div>
   <div class="note">Extra Shifts (single dates and temporary events) now have their own <b>Extra Shifts</b> tab: ${one.length} saved. <button class="b sm" data-act="tab" data-tab="oneoff">Open</button></div>
-  ${permCard()}
   ${brandCard()}
   <h3>Your data</h3>
   <div class="card" style="padding:14px"><p>Everything is saved automatically to the secure CSG database. Status: <b>${esc(saveLabel())}</b>.</p>
@@ -5781,6 +5856,18 @@ async function trnSubmit(id) {
 }
 
 /* ---- training (manage) ---- */
+// Who a module is for: [] = everyone; otherwise anyone matching one of the groups (see src/training.ts).
+const isForP = (m, p) => !(m.audience || []).length || m.audience.some(a => (p.targets || []).includes(a.toLowerCase()));
+function audLabel(a, G) {
+  const [k, ...rest] = a.split(':'), v = rest.join(':');
+  if (k === 'role') return v === 'admin' ? 'Admin logins' : 'Volunteer logins';
+  if (k === 'arole') return 'Role: ' + (((G && G.access_roles) || []).find(r => r.id === v) || { name: v }).name;
+  if (k === 'type') return v;
+  if (k === 'tag') return 'Tag: ' + v;
+  if (k === 'event') return 'Event: ' + (ROLE_SHORT[v] || v);
+  return a;
+}
+const audText = (m, G) => (m.audience || []).length ? m.audience.map(a => audLabel(a, G)).join(', ') : 'Everyone';
 async function loadTA() { try { ui.ta = await api('GET', '/api/training-admin'); } catch (e) { ui.ta = { error: e.message }; } if (ui.tab === 'training_admin') render(); }
 function viewTrainingAdmin() {
   if (ui.ta === undefined) { ui.ta = null; loadTA(); }
@@ -5791,19 +5878,28 @@ function viewTrainingAdmin() {
   const people = T.people.filter(p => flt === 'all' || (flt === 'admin' ? p.role === 'admin' : p.role !== 'admin'));
   const comp = new Map(T.completions.map(c => [c.user_id + '|' + c.module_id, c.completed_at]));
   const rows = people.map(p => {
-    const n = act.filter(m => comp.has(p.id + '|' + m.id)).length;
+    const mine = act.filter(m => isForP(m, p)), n = mine.filter(m => comp.has(p.id + '|' + m.id)).length;
     return `<tr><td><b>${esc(p.name)}</b>${p.banned ? ' <span class="tag r">Disabled</span>' : ''}<div class="small mut">${esc(p.email)}</div></td><td><span class="tag ${p.role === 'admin' ? 'g' : ''}">${p.role === 'admin' ? 'Administrator' : 'Volunteer'}</span></td>
-      ${T.modules.map(m => { const at = comp.get(p.id + '|' + m.id); return `<td style="white-space:nowrap">${at ? `<button class="b sm" data-act="tareset" data-m="${esc(m.id)}" data-u="${esc(p.id)}" title="Completed ${esc(dmy(at))} - click to reset">&#10003; ${esc(dmy(at))}</button>` : '<span class="mut">&mdash;</span>'}</td>`; }).join('')}
-      <td style="white-space:nowrap"><b>${n}/${act.length}</b></td></tr>`;
+      ${T.modules.map(m => { const at = comp.get(p.id + '|' + m.id); if (!at && !isForP(m, p)) return '<td><span class="mut small" title="Not meant for this person">n/a</span></td>'; return `<td style="white-space:nowrap">${at ? `<button class="b sm" data-act="tareset" data-m="${esc(m.id)}" data-u="${esc(p.id)}" title="Completed ${esc(dmy(at))} - click to reset">&#10003; ${esc(dmy(at))}</button>` : '<span class="mut">&mdash;</span>'}</td>`; }).join('')}
+      <td style="white-space:nowrap"><b>${n}/${mine.length}</b></td></tr>`;
   }).join('');
-  const mods = T.modules.map(m => `<tr><td>${esc(m.sort)}</td><td><b>${esc(m.title)}</b></td><td>${m.quiz.length ? m.quiz.length + ' question' + (m.quiz.length === 1 ? '' : 's') : '<span class="mut">read only</span>'}</td><td><span class="tag ${m.active ? 'g' : ''}">${m.active ? 'Active' : 'Hidden'}</span></td>
+  const mods = T.modules.map(m => `<tr><td>${esc(m.sort)}</td><td><b>${esc(m.title)}</b></td><td class="small">${esc(audText(m, T.groups))}</td><td>${m.quiz.length ? m.quiz.length + ' question' + (m.quiz.length === 1 ? '' : 's') : '<span class="mut">read only</span>'}</td><td><span class="tag ${m.active ? 'g' : ''}">${m.active ? 'Active' : 'Hidden'}</span></td>
     <td style="white-space:nowrap"><button class="b sm" data-act="taedit" data-id="${esc(m.id)}">Edit</button> <button class="b sm d" data-act="tadel" data-id="${esc(m.id)}">Delete</button></td></tr>`).join('');
   return `<h2>Training (manage)</h2>
   <div class="bar"><b>Progress</b><select data-chg="taf" aria-label="Show"><option value="all" ${flt === 'all' ? 'selected' : ''}>Everyone</option><option value="user" ${flt === 'user' ? 'selected' : ''}>Volunteers</option><option value="admin" ${flt === 'admin' ? 'selected' : ''}>Administrators</option></select></div>
   <div class="card"><table><thead><tr><th>Person</th><th>Access</th>${T.modules.map(m => `<th>${esc(m.title)}${m.active ? '' : ' (hidden)'}</th>`).join('')}<th>Done</th></tr></thead><tbody>${rows || `<tr><td colspan="${T.modules.length + 3}" class="mut">No people to show.</td></tr>`}</tbody></table></div>
-  <p class="small mut">Click a date to reset someone's completion (for example after you change a module). Done counts active modules only.</p>
+  <p class="small mut">Click a date to reset someone's completion (for example after you change a module). Done counts the active modules meant for that person; n/a = the module is for other groups.</p>
   <div class="bar" style="margin-top:18px"><h3 style="margin:0">Modules</h3><span class="sp"></span><button class="b" data-act="tastarter" title="Adds the gate team, screening and R&amp;A modules. Modules you already have are not changed.">Add role starter modules</button> <button class="b p" data-act="taedit">+ Add module</button></div>
-  <div class="card"><table><thead><tr><th>Order</th><th>Title</th><th>Quiz</th><th>Status</th><th></th></tr></thead><tbody>${mods || '<tr><td colspan="5" class="mut">No modules yet.</td></tr>'}</tbody></table></div>`;
+  <div class="card"><table><thead><tr><th>Order</th><th>Title</th><th>For</th><th>Quiz</th><th>Status</th><th></th></tr></thead><tbody>${mods || '<tr><td colspan="6" class="mut">No modules yet.</td></tr>'}</tbody></table></div>`;
+}
+function audPicker(cur, G) {
+  G = G || { access_roles: [], types: [], tags: [], event_roles: [] };
+  const has = v => cur.some(a => a.toLowerCase() === v.toLowerCase());
+  const box = v => `<label><input type="checkbox" class="audpick" value="${esc(v)}" ${has(v) ? 'checked' : ''}> ${esc(audLabel(v, G).replace(/^(Role|Tag|Event): /, ''))}</label>`;
+  const grp = (t, vals) => vals.length ? `<div class="small mut" style="margin:8px 0 2px">${t}</div><div class="checks">${vals.map(box).join('')}</div>` : '';
+  const extra = cur.filter(a => ![...G.access_roles.map(r => 'arole:' + r.id), 'role:admin', 'role:user', ...G.types.map(t => 'type:' + t), ...G.tags.map(t => 'tag:' + t), ...G.event_roles.map(r => 'event:' + r)].some(v => v.toLowerCase() === a.toLowerCase()));
+  return grp('Access roles', G.access_roles.map(r => 'arole:' + r.id)) + grp('Login type', ['role:user', 'role:admin']) + grp('Volunteer type', G.types.map(t => 'type:' + t))
+    + grp('Profile tags', G.tags.map(t => 'tag:' + t)) + grp('Event roles (anyone ever given this role on an event)', G.event_roles.map(r => 'event:' + r)) + grp('Other', extra);
 }
 function taEdit(id) {
   const ex = id ? ui.ta.modules.find(x => x.id === id) : null;
@@ -5813,7 +5909,8 @@ function taEdit(id) {
     <label class="full">Content (blank line between paragraphs; start a line with ## for a heading, - for a bullet)<textarea id="tm_b" rows="8" maxlength="20000">${esc(ex ? ex.body : '')}</textarea></label>
     <label class="full">Video link (optional, must start with https://)<input id="tm_v" maxlength="500" value="${esc(ex && ex.video_url ? ex.video_url : '')}"></label>
     <label>Order (lowest first)<input id="tm_s" type="number" value="${esc(ex ? ex.sort : (ui.ta.modules.length + 1))}"></label>
-    <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:14px;justify-content:flex-start"><input type="checkbox" id="tm_a" ${!ex || ex.active ? 'checked' : ''}> Active (people can see it)</label></div>
+    <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:14px;justify-content:flex-start"><input type="checkbox" id="tm_a" ${!ex || ex.active ? 'checked' : ''}> Active (people can see it)</label>
+    <div class="full fld">Who is it for? Leave everything unticked for everyone; otherwise anyone in at least one ticked group sees it.${audPicker(ex ? ex.audience || [] : [], ui.ta.groups)}</div></div>
     <h3>Quiz (optional)</h3><div id="tm_q"></div><button class="b sm" type="button" data-k="addq">+ Add question</button>
     <div class="acts"><button class="b" id="tm_x" type="button">Cancel</button><button class="b p" id="tm_ok" type="button">Save module</button></div>`, true);
   const paint = () => {
@@ -5849,7 +5946,8 @@ function taEdit(id) {
       quiz.push({ q: text, options: keep.map(k => opts[k]), answer: keep.indexOf(q.answer) });
     }
     try {
-      await api('POST', '/api/training-admin', { id: ex ? ex.id : undefined, title, body: $('#tm_b', m).value, video_url: video, sort: Number($('#tm_s', m).value) || 0, active: $('#tm_a', m).checked, quiz });
+      const audience = [...m.querySelectorAll('.audpick:checked')].map(i => i.value);
+      await api('POST', '/api/training-admin', { id: ex ? ex.id : undefined, audience, title, body: $('#tm_b', m).value, video_url: video, sort: Number($('#tm_s', m).value) || 0, active: $('#tm_a', m).checked, quiz });
       closeModal(); toast('Module saved'); loadTA();
     } catch (e) { alert(e.message); }
   };
@@ -5880,13 +5978,68 @@ function syncCk() {
   }).catch(e => { if (ckCur === cur) host.innerHTML = errHtml(e.message); });
 }
 
+/* ---- Admin -> Reports ---- */
+const RP_KINDS = { events: 'events', checkin: 'checkin', clock: 'clock' };
+const rpAllowed = k => k === 'events' ? hasPage('events') : k === 'checkin' ? hasPage('checkin') : k === 'clock' ? hasPage('roster') || hasPage('hours') : false;
+async function loadRp(k) {
+  const R = ui.rp;
+  try { R.data[k] = await api('GET', `/api/reports/${k}?from=${encodeURIComponent(R.from)}&to=${encodeURIComponent(R.to)}`); }
+  catch (e) { R.data[k] = { error: e.message }; }
+  if (ui.tab === 'reports') render();
+}
+const ROLE_SHORT = { duty_officer: 'Duty officer', shift_supervisor: 'Shift supervisor', soc_head: 'SOC head', ra_head: 'R&A head', team: 'Team' };
+const STATUS_TEXT = { approved: 'Approved', conditional: 'Conditional', rejected: 'Rejected', pending_review: 'Pending review' };
+const SCREEN_TEXT = { not_screened: 'Not screened', cleared: 'Cleared', flagged: 'Flagged' };
+const dt = s => s ? new Date(s).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+/** Rows for the CSV download of one report (header first). */
+function rpRows(k) {
+  const D = ui.rp.data[k]; if (!D || D.error) return null;
+  if (k === 'events') return [['Event', 'Site', 'Starts', 'Ends', 'People rostered', ...Object.values(ROLE_SHORT), 'People clocked in', 'Clocked hours', 'Guests checked in', 'Check-ins', 'Check-outs', 'Denied']]
+    .concat(D.events.map(e => [e.name, e.site, dt(e.starts_at), dt(e.ends_at), e.rostered, ...Object.keys(ROLE_SHORT).map(r => e.roles[r] || 0), e.clocked_people, e.clocked_hours, e.guests_in, e.check_ins, e.check_outs, e.denied]));
+  if (k === 'checkin') return [['Form link', 'Event', 'Purpose', 'Created', 'Expires', 'Active', 'People']]
+    .concat(D.links.map(l => [l.label, l.event_name || '', l.kind === 'precheck' ? 'Pre-check' : 'Gate', dmy(l.created_at), dmy(l.expires_at), l.active ? 'Yes' : 'No', l.people]));
+  if (k === 'clock') return [['Person', 'Hours', 'Clock-ins', 'Events', 'Still clocked in']].concat(D.rows.map(r => [r.name, r.hours, r.entries, r.events, r.open ? 'Yes' : '']));
+  return null;
+}
+function rpCsv(k) { const rows = rpRows(k); if (rows) download(`${k}-report-${ui.rp.from}-to-${ui.rp.to}.csv`, toCSV(rows), 'text/csv'); }
+function viewReports() {
+  if (!ui.rp) { const t = ymd(new Date()); ui.rp = { from: addDays(t, -89), to: t, data: {} }; }
+  const R = ui.rp;
+  Object.keys(RP_KINDS).forEach(k => { if (rpAllowed(k) && R.data[k] === undefined) { R.data[k] = null; loadRp(k); } });
+  const card = (k, title, body) => `<h3 class="sh">${esc(title)}</h3><div class="card pad" style="overflow:auto;margin-bottom:14px">${R.data[k] === null || R.data[k] === undefined ? '<p class="mut" style="margin:0">Loading...</p>' : R.data[k].error ? errHtml(R.data[k].error) : body(R.data[k])}</div>`;
+  const csvBtn = k => `<button class="b sm" data-act="rpcsv" data-k="${k}">Download CSV</button>`;
+  const tot = (a, f) => a.reduce((n, x) => n + (+f(x) || 0), 0);
+  const out = [];
+  if (hasPage('roster') || hasPage('hours') || hasPage('reviews')) out.push(`<h3 class="sh">Roster, hours and volunteer review</h3><div class="card pad" style="margin-bottom:14px"><p class="small mut" style="margin-top:0">Excel workbooks for any week, month, year or range, built from the roster.</p><div class="bar" style="margin:0">
+    ${hasPage('roster') ? '<button class="b" data-act="export" data-r="roster">Roster (who works where)</button>' : ''}
+    ${hasPage('hours') || hasPage('roster') ? '<button class="b" data-act="export" data-r="hours">Hours per person</button>' : ''}
+    ${hasPage('reviews') ? '<button class="b" data-act="export" data-r="review">Volunteer review</button>' : ''}
+    ${hasPage('hours') ? '<button class="b" data-act="tab" data-tab="hours">Open Hours</button>' : ''}${hasPage('reviews') ? '<button class="b" data-act="tab" data-tab="reviews">Open Reviews</button>' : ''}</div></div>`);
+  if (rpAllowed('events')) out.push(card('events', 'Events', D => D.events.length ? `<div class="bar"><span class="tag">${D.events.length} event${D.events.length === 1 ? '' : 's'}</span><span class="tag g">${fmtH(tot(D.events, e => e.clocked_hours))} h clocked</span><span class="tag">${tot(D.events, e => e.guests_in)} guests checked in</span><span class="tag r">${tot(D.events, e => e.denied)} denied at the gate</span><span class="sp"></span>${csvBtn('events')}</div>
+    <table><thead><tr><th>Event</th><th>When</th><th>Rostered</th><th>Roles</th><th>Clocked</th><th>Guests in</th><th>Check-ins / outs</th><th>Denied</th></tr></thead><tbody>${D.events.map(e => `<tr><td><b>${esc(e.name)}</b><div class="small mut">${esc(e.site || '')}</div></td><td class="small">${esc(dt(e.starts_at))}</td><td>${e.rostered}</td>
+      <td class="small">${Object.entries(e.roles).map(([r, n]) => `${esc(ROLE_SHORT[r] || r)}: ${n}`).join('<br>') || '<span class="mut">none</span>'}</td><td>${e.clocked_people} people, ${fmtH(e.clocked_hours)} h</td><td>${e.guests_in}</td><td>${e.check_ins} / ${e.check_outs}</td><td>${e.denied ? `<span class="tag r">${e.denied}</span>` : 0}</td></tr>`).join('')}</tbody></table>` : '<p class="mut" style="margin:0">No events start in this range.</p>'));
+  if (rpAllowed('checkin')) out.push(card('checkin', 'Check-in and screening', D => {
+    const g = D.guests;
+    return `<div class="bar"><span class="tag">${g.total} people signed up</span>${Object.entries(g.by_status).map(([k, n]) => `<span class="tag ${k === 'approved' ? 'g' : k === 'rejected' ? 'r' : k === 'conditional' ? 'w' : ''}">${esc(STATUS_TEXT[k] || k)}: ${n}</span>`).join('')}${Object.entries(g.by_screening).map(([k, n]) => `<span class="tag ${k === 'flagged' ? 'r' : k === 'cleared' ? 'g' : ''}">${esc(SCREEN_TEXT[k] || k)}: ${n}</span>`).join('')}<span class="sp"></span>${csvBtn('checkin')}</div>
+      ${D.links.length ? `<table><thead><tr><th>Form link</th><th>Event</th><th>Purpose</th><th>Open</th><th>People</th></tr></thead><tbody>${D.links.map(l => `<tr><td><b>${esc(l.label)}</b></td><td>${esc(l.event_name || '-')}</td><td>${l.kind === 'precheck' ? 'Pre-check' : 'Gate'}</td><td class="small">${esc(dmy(l.created_at))} to ${esc(dmy(l.expires_at))}${l.active ? '' : ' <span class="tag">closed</span>'}</td><td>${l.people}</td></tr>`).join('')}</tbody></table>` : '<p class="mut">No form links were open in this range.</p>'}
+      ${D.gate.length ? `<h4 style="margin:14px 0 6px">Gate activity by day</h4><table><thead><tr><th>Day</th><th>Check-ins</th><th>Check-outs</th><th>Denied</th></tr></thead><tbody>${D.gate.map(d => `<tr><td>${esc(dmy(d.day))}</td><td>${d.ins}</td><td>${d.outs}</td><td>${d.denied}</td></tr>`).join('')}</tbody></table>` : ''}`;
+  }));
+  if (rpAllowed('clock')) out.push(card('clock', 'Clocked hours (time clock)', D => D.rows.length ? `<div class="bar"><span class="tag g">${fmtH(tot(D.rows, r => r.hours))} h across ${D.rows.length} ${D.rows.length === 1 ? 'person' : 'people'}</span><span class="sp"></span>${csvBtn('clock')}</div>
+    <table><thead><tr><th>Person</th><th>Hours</th><th>Clock-ins</th><th>Events</th></tr></thead><tbody>${D.rows.map(r => `<tr><td><b>${esc(r.name)}</b>${r.open ? ' <span class="tag w">clocked in now</span>' : ''}</td><td>${fmtH(r.hours)}</td><td>${r.entries}</td><td>${r.events}</td></tr>`).join('')}</tbody></table>` : '<p class="mut" style="margin:0">Nobody clocked in during this range.</p>'));
+  if (hasPage('training_admin')) out.push('<h3 class="sh">Training</h3><div class="card pad" style="margin-bottom:14px"><p class="small mut" style="margin-top:0">Who has completed which module, for the people each module is meant for.</p><button class="b" data-act="tab" data-tab="training_admin">Open training progress</button></div>');
+  return `<h2>Reports</h2>
+    <div class="bar"><label>From <input type="date" data-chg="rpr" data-k="from" value="${esc(R.from)}"></label><label>To <input type="date" data-chg="rpr" data-k="to" value="${esc(R.to)}"></label><button class="b p" data-act="rpgo">Show</button><span class="small mut">Events, check-in and clocked hours use this range. Spreadsheet exports choose their own period.</span></div>
+    ${out.join('') || '<div class="card pad"><p class="mut" style="margin:0">No reports are available to you.</p></div>'}`;
+}
+
 /* ---- navigation: grouped menus, URLs, sign-in-as banner ---- */
-const TAB_PATH = { events: '/events', gate: '/gate', checkin: '/checkin', training: '/training', profile: '/profile' };
-const pathFor = k => TAB_PATH[k] || '/';
-const tabFromPath = () => { const k = { '/events': 'events', '/gate': 'gate', '/checkin': 'checkin', '/training': 'training', '/profile': 'profile', '/me': 'profile' }[location.pathname.replace(/\/+$/, '') || '/']; return k && allowedTab(k) ? k : null; };
+const TAB_PATH = { events: '/events', gate: '/gate', checkin: '/checkin', training: '/training', profile: '/profile', people: '/people', roles: '/roles', reports: '/reports', hours: '/hours', reviews: '/reviews', training_admin: '/training/manage', settings: '/settings' };
+const pathFor = k => TAB_PATH[tabAlias(k)] || '/';
+const PATH_TAB = Object.assign(Object.fromEntries(Object.entries(TAB_PATH).map(([k, p]) => [p, k])), { '/me': 'profile', '/volunteers': 'people', '/logins': 'people' });
+const tabFromPath = () => { const k = PATH_TAB[location.pathname.replace(/\/+$/, '') || '/']; return k && allowedTab(k) ? k : null; };
 const defaultTab = () => allowedTab('roster') ? 'roster' : allowedTab('profile') ? 'profile' : (TABS.find(([k]) => allowedTab(k)) || ['roster'])[0];
 function goTab(k) {
-  ui.tab = k;
+  ui.tab = k = tabAlias(k);
   const p = pathFor(k);
   try { if (location.pathname !== p) history.pushState({ tab: k }, '', p); else history.replaceState({ tab: k }, '', p); } catch (e) {}
   render();
@@ -5897,23 +6050,25 @@ window.addEventListener('popstate', e => {
   ui.tab = e.state && allowedTab(e.state.tab) ? e.state.tab : (tabFromPath() || defaultTab());
   render();
 });
+// Admin holds everything that manages people and data: People (volunteer profiles + logins), Reports, Hours, Reviews,
+// Training (manage) and Settings. Each item still needs its own page permission, so the menu only lists what you can open.
 const NAV = [
   { id: 'roster', label: 'Roster', items: ['roster'] },
-  { id: 'people', label: 'People', items: ['staff', 'users', 'training_admin'] },
   { id: 'places', label: 'Places', items: ['fac', 'map'] },
-  { id: 'reports', label: 'Reports', items: ['hours', 'reviews'] },
-  { id: 'event', label: 'Event', items: ['events', 'checkin', 'gate'] },
+  // Event work split by team: R&A reviews and screens people; Protectors run events, shifts and the gate.
+  { id: 'ra', label: 'R&A', icon: 'checkin', keep: true, items: ['checkin', 'events'] },
+  { id: 'prot', label: 'Protectors', icon: 'gate', keep: true, items: ['events', 'gate'] },
   { id: 'me', label: 'Me', items: ['profile', 'training'] },
   { id: 'labs', items: ['labs'] },
-  { id: 'settings', items: ['settings'] },
+  { id: 'admin', label: 'Admin', icon: 'admin', keep: true, items: ['people', 'roles', 'reports', 'hours', 'reviews', 'training_admin', 'settings'] },
 ];
 const tabIcon = k => `<svg viewBox="0 0 24 24">${TAB_ICONS[k] || ''}</svg>`;
 function navHtml() {
   return NAV.map(g => {
     const its = g.items.filter(allowedTab);
     if (!its.length) return '';
-    if (its.length === 1) { const k = its[0]; return `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${tabIcon(k)}${esc(TAB_LABEL[k])}</button>`; }
-    return `<button class="gbtn ${its.includes(ui.tab) ? 'on' : ''}" data-act="grp" data-g="${g.id}" aria-haspopup="true" aria-expanded="false" aria-controls="navmenu">${tabIcon(its[0])}${esc(g.label)}<svg class="caret" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>`;
+    if (its.length === 1) { const k = its[0]; return `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${tabIcon(g.keep ? g.icon || k : k)}${esc(g.keep ? g.label + ': ' + TAB_LABEL[k] : TAB_LABEL[k])}</button>`; }
+    return `<button class="gbtn ${its.includes(ui.tab) ? 'on' : ''}" data-act="grp" data-g="${g.id}" aria-haspopup="true" aria-expanded="false" aria-controls="navmenu">${tabIcon(g.icon || its[0])}${esc(g.label)}<svg class="caret" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>`;
   }).join('');
 }
 let menuBtn = null;
@@ -6082,24 +6237,34 @@ const TAB_ICONS = {
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7"/>',
   training: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/>',
   training_admin: '<path d="M4 4h12a3 3 0 013 3v13H7a3 3 0 01-3-3z"/><path d="M8 9h7M8 13h5"/>',
+  people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.8a3.5 3.5 0 010 6.4M18 14.4c2 .7 3.5 2.6 3.5 5.6"/>',
+  reports: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 17v-3M12 17v-6M15 17v-4"/>',
+  roles: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
+  admin: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
   checkin: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h9"/>',
   events: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
   gate: '<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
-const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['staff', 'Volunteers'], ['fac', 'Facilities'], ['map', 'Map'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['users', 'Logins'], ['labs', 'Private'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['events', 'Events'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
+const TABS = [['roster', 'Roster'], ['oneoff', 'Extra Shifts'], ['people', 'People'], ['roles', 'Access roles'], ['fac', 'Facilities'], ['map', 'Map'], ['reports', 'Reports'], ['hours', 'Hours'], ['reviews', 'Reviews'], ['labs', 'Private'], ['settings', 'Settings'], ['checkin', 'Check-in admin'], ['events', 'Events'], ['gate', 'Gate'], ['profile', 'My profile'], ['training', 'Training'], ['training_admin', 'Training (manage)']];
 const TAB_LABEL = Object.fromEntries(TABS);
-const allowedTab = k => !!me && ((me.pages || []).includes(k) || (k === 'events' && (me.pages || []).includes('gate')));
+// Screens made of several permission pages: People = Volunteers ('staff') and/or Logins ('users');
+// Reports = any page whose data a report shows. The old Volunteers and Logins tabs open People.
+const COMBINED = { people: ['staff', 'users'], reports: ['hours', 'reviews', 'events', 'checkin'] };
+const tabAlias = k => (k === 'staff' || k === 'users' ? 'people' : k);
+const hasPage = k => !!me && (me.pages || []).includes(k);
+const allowedTab = k => { k = tabAlias(k); return !!me && (COMBINED[k] ? COMBINED[k].some(hasPage) : hasPage(k) || (k === 'events' && hasPage('gate'))); };
 function render() {
   syncActive();
   destroyMap();
   closeMenu();
+  ui.tab = tabAlias(ui.tab);
   if (me && !allowedTab(ui.tab)) ui.tab = defaultTab();
   if (ckCur) ckCur.host.remove();
   if (me && !me.pages.length) { ckUnmount(); $('#nav').innerHTML = ''; paintDrawer(); $('#view').innerHTML = '<div class="note"><b>No pages yet.</b> You do not have access to any pages. Ask an administrator to give you access.</div>'; return; }
   $('#nav').innerHTML = navHtml();
   paintDrawer();
-  const v = { roster: viewRoster, oneoff: viewOneOff, staff: viewStaff, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, users: viewUsers, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '', events: () => '' }[ui.tab];
+  const v = { roster: viewRoster, oneoff: viewOneOff, people: viewPeople, roles: viewRoles, reports: viewReports, fac: viewFac, map: viewMap, hours: viewHours, reviews: viewReviews, labs: viewLabs, settings: viewSettings, profile: viewProfile, training: viewTraining, training_admin: viewTrainingAdmin, checkin: () => '', gate: () => '', events: () => '' }[ui.tab];
   $('#view').innerHTML = connectBanner() + v();
   syncCk();
   const mn = document.querySelector('main'); if (mn) mn.classList.toggle('wide', ui.tab === 'roster');
@@ -6113,6 +6278,9 @@ document.addEventListener('click', e => {
   const d = b.dataset;
   switch (d.act) {
     case 'tab': closeMenu(); closeDrawer(); if (allowedTab(d.tab)) goTab(d.tab); break;
+    case 'ulogin': { const o = stById(d.id); if (!o) break; if (!o.email) { alert('Add an email address for this person first (Edit).'); break; } flushSave().then(() => addLoginModal({ staff: o })).catch(err => alert(err.message)); break; }
+    case 'rpgo': ui.rp.data = {}; render(); break;
+    case 'rpcsv': rpCsv(d.k); break;
     case 'drawer': openDrawer(); break;
     case 'drawerclose': closeDrawer(true); break;
     case 'theme': if (window.CSGTheme) window.CSGTheme.set(d.m); break;
@@ -6157,6 +6325,9 @@ document.addEventListener('click', e => {
     case 'uaudit': ui.showAudit = !ui.showAudit; ui.audit = null; render(); break;
     case 'ureset': case 'uban': case 'udel': userAction({ act: d.act, id: d.id, v: d.v }); break;
     case 'uaccess': accessModal(d.id); break;
+    case 'padd': addDetailsFor(d.id); break;
+    case 'roleedit': roleEdit(d.id); break;
+    case 'roledel': roleDel(d.id); break;
     case 'export': openExport(d.r); break;
     case 'ooview': { const t = shtById(d.id); if (t) { ui.week = mondayOf(parseD(t.date)); ui.tab = 'roster'; render(); } break; }
     case 'dupOne': addOneOff(d.id, true); break;
@@ -6176,8 +6347,8 @@ document.addEventListener('change', e => {
   if (d.chg === 'trnans') { const s = ui.trnSel = ui.trnSel || {}; (s[d.m] = s[d.m] || { a: [], read: false }).a[+d.q] = +t.value; return; }
   if (d.chg === 'trnread') { const s = ui.trnSel = ui.trnSel || {}; (s[d.m] = s[d.m] || { a: [], read: false }).read = t.checked; const bt = t.closest('.card').querySelector('[data-act=trnsubmit]'); if (bt) bt.disabled = !t.checked; return; }
   if (d.chg === 'taf') { ui.taF = t.value; render(); return; }
-  if (d.chg === 'pgmode' && ui.perms) { const a = ui.perms.access[d.page]; a.mode = t.value; if (a.mode !== 'selected') a.users = []; savePerm(d.page); render(); return; }
-  if (d.chg === 'pguser' && ui.perms) { const a = ui.perms.access[d.page]; a.users = a.users.filter(x => x !== d.uid); if (t.checked) a.users.push(d.uid); savePerm(d.page); return; }
+  if (d.chg === 'pfilt') { ui.pf = t.value; render(); return; }
+  if (d.chg === 'rpr') { ui.rp[d.k] = t.value; return; }
   if (d.chg === 'rvns') { ui.rv.ns = t.checked; render(); return; }
   if (d.chg === 'rvnsonly') { ui.rv.f.nsOnly = t.checked; render(); return; }
   if (d.chg === 'rvplan') { ui.rv.planned = t.checked; render(); return; }

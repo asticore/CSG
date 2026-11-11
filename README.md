@@ -12,13 +12,16 @@ Runs on Cloudflare Workers at **https://csg.australianjews.com**.
 | Deploy | GitHub Actions on push to `main` (`.github/workflows/deploy.yml`) |
 
 ## Who can do what
+* Access is by **access roles** (Admin -> Access roles). A role is a set of pages plus optional powers: access roles, Field Library, backups and "Sign in as". A person can hold several roles and gets everything any of them gives.
 * **Owner** (the `ADMIN_EMAIL` login) - everything. Only the owner can change the owner login.
-* **Super admins** - the owner's powers: every page, page permissions, Field Library, backups, "Sign in as", and issuing other super admins. Only the owner or a super admin can grant or remove super admin, or change a super admin's login.
-* **Administrators** - the pages administrators get in Settings -> Page permissions, plus any extra pages ticked for them under Logins -> **Access**.
-* **Volunteers** - their own shifts and profile (they can edit their own contact and emergency details), plus any team pages they are given.
-* There is **no public sign-up**. Admins issue logins in **Logins** (or from a volunteer's Edit screen, which links the login to that profile) and hand over a one-time temporary password. The person must set their own password at first sign-in. A login can be linked to or unlinked from a volunteer profile later under **Access**. The owner or a super admin picks the role and the individual pages when issuing a login or later under **Access**.
+* **Super admin** (built-in role) - everything, including all powers. Only the owner or a super admin can give or remove it, put powers into a role, or change a super admin's login.
+* **Administrator** and **Volunteer** (built-in roles) - what every administrator / volunteer login could open before roles existed. Anyone with no role assigned falls back to one of these. Admin roles can hold admin-only pages; volunteer roles only team pages.
+* Someone with the access roles power can also tick extra pages for one person under People -> **Access**.
+* There is **no public sign-up**. A person and their login are one record in **Admin -> People**: adding someone saves their details and issues their login with the roles you pick, with a one-time temporary password. They must set their own password at first sign-in.
+* Menus: **R&A** (check-in admin, events), **Protectors** (events and shifts, gate), **Admin** (People, Access roles, Reports, Hours, Reviews, Training, Settings). Each item still needs its page.
+* Training modules can be aimed at access roles, login type, volunteer type, profile tags or event roles.
 
-Volunteers/employees are the `staff` records. Each has a profile (contact, emergency contact, tags, custom fields you define in Settings, licences, availability) and can be linked to a login.
+Each person's details are a `staff` record (contact, emergency contact, tags, custom fields you define in Settings, licences, availability) linked to their login.
 
 ## Security
 * Cloudflare custom domain only (`workers.dev` and preview URLs are off). Nothing - not even JS/CSS - is served without a valid session except the login page.

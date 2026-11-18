@@ -6,6 +6,7 @@ import { admin } from '../src/admin';
 import { training, trainingAdmin } from '../src/training';
 import { reports } from '../src/reports';
 import { protect } from '../src/protect';
+import { gate } from '../src/checkin';
 import type { AppEnv, AuthUser, Env } from '../src/types';
 import { str } from '../src/util';
 
@@ -42,6 +43,7 @@ export function buildApp(env: Env) {
     await next();
   });
   app.get('/api/gate/ping', (c) => c.json({ event: c.get('event') }));
+  app.route('/api/gate', gate);
   app.route('/api/events', events);
   app.route('/api/clock', clock);
   // /api/admin guarded the same way as src/worker.ts: admins only, 'users' page for logins, owner-level for access.

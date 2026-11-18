@@ -107,12 +107,13 @@ function buildCheckin(env: Env) {
     await next();
   });
   app.route('/api/checkin', checkinAdmin);
-  return async (method: string, path: string, opts: { user?: string; body?: unknown; form?: FormData } = {}) => {
+  return async (method: string, path: string, opts: { user?: string; body?: unknown; form?: FormData; raw?: boolean } = {}) => {
     const headers: Record<string, string> = {};
     if (opts.user) headers['x-test-user'] = opts.user;
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
     const res = await app.request(path, { method, headers, body: opts.form ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body)) }, env);
-    return { status: res.status, json: (await res.json()) as any };
+    if (opts.raw) return { status: res.status, json: null as any, bytes: new Uint8Array(await res.arrayBuffer()), type: res.headers.get('content-type') };
+    return { status: res.status, json: (await res.json()) as any, bytes: null as any, type: null as any };
   };
 }
 
@@ -226,6 +227,35 @@ describe('form builder API', () => {
     expect(await env.FILES.get(file.file_r2_key)).toBeNull();
   });
 
+  it('pre-check forms never reveal entry codes (guest or family); on-the-day forms still do', async () => {
+    await env.DB.prepare(`INSERT INTO guests (id, first_name, last_name, email, status, token, screening) VALUES ('g1', 'Cy', 'Back', 'cy@example.com', 'approved', 'ABCD', 'cleared')`).run();
+    await env.DB.prepare(`INSERT INTO guests (id, first_name, last_name, email, status, token, is_primary, parent_id, family_rel) VALUES ('g2', 'Kid', 'Back', 'cy@example.com', 'approved', 'EFGH', 0, 'g1', 'Kid')`).run();
+    const pre = (await newLink({ pages: [ID] })).json.slug, day = (await newLink({ pages: [ID] }, { kind: 'gate' })).json.slug;
+    const v = { f_fname: 'Cy', f_lname: 'Back', f_email: 'cy@example.com' };
+    const a = await lookup(pre, v);
+    expect(a.json).toMatchObject({ result: 'approved', hide_codes: true });
+    expect(a.json.members.map((m: any) => m.name)).toEqual(['Cy Back', 'Kid Back']);
+    expect(JSON.stringify(a.json)).not.toMatch(/ABCD|EFGH/);
+    const b = await lookup(day, v);
+    expect(b.json).toMatchObject({ result: 'approved', hide_codes: false, members: [{ token: 'ABCD' }, { token: 'EFGH' }] });
+  });
+
+  it('staff can download every form link QR as one zip', async () => {
+    expect((await call('GET', '/api/checkin/links-qr.zip', { user: 'admin' })).status).toBe(404);
+    await newLink({ pages: [ID] });
+    await newLink({ pages: [ID] });
+    const res = await call('GET', '/api/checkin/links-qr.zip', { user: 'admin', raw: true });
+    expect(res.status).toBe(200);
+    expect(res.type).toBe('application/zip');
+    const b = res.bytes, dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    expect(dv.getUint32(0, true)).toBe(0x04034b50); // zip header
+    expect(dv.getUint32(b.length - 22, true)).toBe(0x06054b50); // end of central directory
+    expect(dv.getUint16(b.length - 22 + 10, true)).toBe(2); // two files
+    const text = new TextDecoder().decode(b);
+    expect(text).toContain('qr-Test.svg');
+    expect(text).toContain('qr-Test-2.svg');
+  });
+
   it('a returning guest is asked only for mandatory fields missing on file, then gets their result', async () => {
     const dob = await newField('Date of birth', 'date');
     const { slug } = (await newLink({ pages: [ID, page([dob, true], ['social', false])] })).json;
@@ -234,7 +264,8 @@ describe('form builder API', () => {
     const r = await lookup(slug, { f_fname: 'cy', f_lname: 'back', f_email: 'cy@example.com' });
     expect(r.json).toMatchObject({ result: 'need_more', fields: [dob] });
     const done = await apply(slug, r.json.ref, { [`f_${dob}`]: '1985-01-02' });
-    expect(done.json).toMatchObject({ result: 'approved', members: [{ token: 'ABCD' }] });
+    expect(done.json).toMatchObject({ result: 'approved', hide_codes: true, members: [{ token: '' }] });
+    expect(JSON.stringify(done.json)).not.toContain('ABCD');
     // New information: a cleared person goes back to "not screened yet" for the review team.
     expect(await env.DB.prepare(`SELECT screening FROM guests WHERE id = 'g1'`).first()).toEqual({ screening: '' });
 

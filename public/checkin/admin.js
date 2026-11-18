@@ -101,7 +101,10 @@
         '<div class="ck-linkacts"><button type="button" class="b p" id="link-save" data-act="link-create">' + ico('plus') + 'Create link</button>' +
           '<button type="button" class="b" id="link-cancel" data-act="link-cancel" hidden>Cancel edit</button><span id="link-err" class="small bad-t" role="alert"></span></div>' +
         '<div id="link-created" class="note ok" style="margin:12px 0 0" hidden><b>New link created</b>' +
-          '<div class="ck-copyrow"><input type="text" id="link-created-url" readonly aria-label="New link URL"><button type="button" class="b" id="link-created-copy" data-act="copy" data-url="">Copy</button></div></div>' +
+          '<div class="ck-copyrow"><input type="text" id="link-created-url" readonly aria-label="New link URL"><button type="button" class="b" id="link-created-copy" data-act="copy" data-url="">Copy</button></div>' +
+          '<div class="acts2" style="margin-top:8px"><a class="b sm" id="link-created-svg" href="#" download>' + ico('download') + 'Download QR (SVG)</a>' +
+            '<button type="button" class="b sm" id="link-created-png" data-act="qr-png" data-slug="" data-label="">' + ico('download') + 'Download QR (PNG)</button></div>' +
+          '<div class="small mut" style="margin-top:6px">Share the QR code or the link. Anyone who scans it lands on this form.</div></div>' +
       '</div>' +
       '<div id="admin-links-list"></div>' +
     '</div>' +
@@ -463,7 +466,7 @@
   }
   function renderLinks() {
     keepScroll(function () {
-      $('admin-links-list').innerHTML = state.links.map(function (l) {
+      $('admin-links-list').innerHTML = (state.links.length > 1 ? '<div class="acts2" style="margin-bottom:8px"><a class="b sm" href="/api/checkin/links-qr.zip" download>' + ico('download') + 'Download all QR codes (zip)</a></div>' : '') + state.links.map(function (l) {
         var st = linkState(l), url = location.origin + '/f/' + l.slug, qr = '/api/checkin/links/' + encodeURIComponent(l.slug) + '/qr.svg';
         var tag = st === 'live' ? TAG_OK : st === 'disabled' || st === 'opens later' ? TAG_WARN : TAG_BAD;
         return '<div class="card pad ck-link"><div class="ck-linkrow"><div class="ck-linkmain"><div class="top">' +
@@ -634,6 +637,9 @@
       var url = j.url || (location.origin + '/f/' + j.slug);
       $('link-created-url').value = url;
       $('link-created-copy').setAttribute('data-url', url);
+      $('link-created-svg').setAttribute('href', '/api/checkin/links/' + encodeURIComponent(j.slug) + '/qr.svg?download=1');
+      $('link-created-png').setAttribute('data-slug', j.slug);
+      $('link-created-png').setAttribute('data-label', body.label || 'form');
       setHidden($('link-created'), false);
       resetBuilder();
       await loadLinks(true);

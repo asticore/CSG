@@ -28,6 +28,7 @@
   var vals = {};         // typed answers by input name (f_<id>, verifier_fname, verifier_lname)
   var people = [];       // [{ fname, lname, rel, age, open, front, back, tf, tb }]
   var curRef = null;     // ref for the current step
+  var hideCodes = false; // pre-check forms never show entry codes
   var famRef = null;     // ref to add family after approval
   var lastApproved = null;
   var busy = false;
@@ -445,7 +446,7 @@
         openLater(PAGES.slice(1), 'more'); break;
       case 'received': curRef = null; famRef = null; show(lastScreen === 'family' ? 'result-family-done' : 'result-received'); if (lastScreen !== 'family') watchStatus(d.watch); break;
       case 'approved':
-        famRef = d.ref; lastApproved = d.members || []; renderApproved(); $('goto-family-btn').classList.toggle('hidden', !famRef); show('result-approved'); break;
+        hideCodes = !!d.hide_codes; famRef = d.ref; lastApproved = d.members || []; renderApproved(); $('goto-family-btn').classList.toggle('hidden', !famRef); show('result-approved'); break;
       case 'conditional':
         $('cond-guest-name').textContent = d.name || '--'; show('result-conditional'); break;
       case 'pending': show('result-review'); watchStatus(d.watch); break;
@@ -486,8 +487,11 @@
     return 'step1-error';
   }
   function renderApproved() {
+    $('approved-note').textContent = hideCodes ? 'You are approved. Bring your physical Driver\'s License to Security. Your entry code will be given to you by the event team.' : 'Present codes below & Physical Driver\'s License to Security.';
     $('approved-group-list').innerHTML = lastApproved.map(function (m) {
-      var right = m.token
+      var right = hideCodes && m.status === 'approved'
+        ? '<span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">Approved</span>'
+        : m.token
         ? '<span class="text-lg sm:text-sm font-mono font-black text-emerald-700 dark:text-emerald-400 tracking-wider">#' + esc(m.token) + '</span>'
         : '<span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ' + (m.status === 'conditional' ? 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800' : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800') + '">' + (m.status === 'conditional' ? 'Conditional' : 'Pending review') + '</span>';
       return '<div class="flex items-center justify-between gap-2 p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">' +

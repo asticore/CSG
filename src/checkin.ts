@@ -6,6 +6,7 @@ import {
   type FieldDef, type FieldMode, type Layout, type LayoutItem,
 } from './forms';
 import qrcode from 'qrcode-generator';
+import { zipStore } from './zip';
 
 /* ============================== shared helpers ============================== */
 
@@ -122,7 +123,7 @@ type Answer = { id: string; value: string };
  * apply = new person (page 1 answers kept in `first`); review = flagged person asked for more; missing = returning person
  * asked only for required fields with nothing on file (`only`); family = approved person adding family.
  */
-type Pending = { fname: string; lname: string; email: string; phone: string; pd: string; guestId?: string; mode: 'apply' | 'review' | 'missing' | 'family' | 'watch'; first?: { cols: Record<string, string>; answers: Answer[] }; only?: string[] };
+type Pending = { fname: string; lname: string; email: string; phone: string; pd: string; guestId?: string; mode: 'apply' | 'review' | 'missing' | 'family' | 'watch'; first?: { cols: Record<string, string>; answers: Answer[] }; only?: string[]; fresh?: boolean };
 
 /** Form actions go into the same movements log as check-ins (non-check-in action types). */
 const logForm = (env: Env, guestId: string, token: string, name: string, action: string, status: string, detail: string) =>
@@ -346,20 +347,22 @@ async function missingFor(env: Env, g: any, L: Layout, defs: Map<string, FieldDe
 }
 
 /** What the guest sees once identity and required details are settled. Rejected is never shown: it asks for more information. */
-async function outcome(env: Env, slug: string, g: Guest, p: Pending, L: Layout) {
+async function outcome(env: Env, slug: string, g: Guest, p: Pending, L: Layout, kind: string) {
+  // Pre-check forms are for screened events: anyone who guesses a name + email must not learn a guest's (or family's) entry code. The code goes to the guest from staff.
+  const hide = kind === 'precheck' && !p.fresh; // fresh = this very submission created the guest, so they are looking at their own result
   if (g.status === 'rejected') return L.pages.length > 1 ? { result: 'more_info', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'review', first: undefined, only: undefined }) } : { result: 'pending', watch: await watchRef(env, slug, p, g.id) };
   if (g.status === 'conditional') return { result: 'conditional', name: `${g.first_name} ${g.last_name}` };
   if (g.status === 'pending_review') return { result: 'pending', watch: await watchRef(env, slug, p, g.id) };
   const fam = (await env.DB.prepare('SELECT first_name, last_name, token, family_rel, status FROM guests WHERE parent_id = ? ORDER BY created_at').bind(g.id).all<any>()).results;
-  const members = [{ name: `${g.first_name} ${g.last_name}`, token: g.token, rel: 'Primary', status: 'approved' }]
-    .concat(fam.map((r) => ({ name: `${r.first_name} ${r.last_name}`, token: r.status === 'approved' ? r.token : '', rel: r.family_rel || 'Relative', status: r.status })));
-  return { result: 'approved', members, ref: modeOf(L, 'family') === 'off' ? null : await newRef(env, slug, { ...p, guestId: g.id, mode: 'family', first: undefined, only: undefined }) };
+  const members = [{ name: `${g.first_name} ${g.last_name}`, token: hide ? '' : g.token, rel: 'Primary', status: 'approved' }]
+    .concat(fam.map((r) => ({ name: `${r.first_name} ${r.last_name}`, token: r.status === 'approved' && !hide ? r.token : '', rel: r.family_rel || 'Relative', status: r.status })));
+  return { result: 'approved', hide_codes: hide, members, ref: modeOf(L, 'family') === 'off' ? null : await newRef(env, slug, { ...p, guestId: g.id, mode: 'family', first: undefined, only: undefined }) };
 }
 
 /** Lets the waiting page ask for this person's status (every 30 seconds) for a few hours. */
 const WATCH_MINUTES = 4 * 60;
 const watchRef = (env: Env, slug: string, p: Pending, guestId: string) =>
-  newRef(env, slug, { fname: p.fname, lname: p.lname, email: p.email, phone: p.phone, pd: p.pd, guestId, mode: 'watch' }, WATCH_MINUTES);
+  newRef(env, slug, { fname: p.fname, lname: p.lname, email: p.email, phone: p.phone, pd: p.pd, guestId, mode: 'watch', fresh: p.fresh }, WATCH_MINUTES);
 
 /**
  * The form's "status on submit" setting for someone already on file: only a person still pending review moves up.
@@ -373,9 +376,9 @@ async function applySubmitStatus(env: Env, g: Guest, link: Link) {
 }
 
 /** What a brand-new person sees: the result for the form's status on submit, or "received" (and the waiting page checks back). */
-async function newPersonResult(env: Env, slug: string, g: Guest, p: Pending, L: Layout) {
+async function newPersonResult(env: Env, slug: string, g: Guest, p: Pending, L: Layout, kind: string) {
   if (g.status === 'pending_review') return { result: 'received', watch: await watchRef(env, slug, p, g.id) };
-  return outcome(env, slug, g, p, L);
+  return outcome(env, slug, g, p, L, kind);
 }
 
 // The waiting page asks here every 30 seconds while someone is pending review. Never reveals a rejection.
@@ -386,10 +389,10 @@ publicForm.get('/:slug/status', async (c) => {
   const g = p?.guestId ? await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<Guest>() : null;
   if (!p || !g) return c.json({ result: 'stopped' });
   if (g.status === 'pending_review' || g.status === 'rejected') return c.json({ result: 'pending', watch: ref });
-  const l = await env.DB.prepare('SELECT fields, layout FROM checkin_links WHERE slug = ?').bind(slug).first<any>();
+  const l = await env.DB.prepare('SELECT fields, layout, kind FROM checkin_links WHERE slug = ?').bind(slug).first<any>();
   if (!l) return c.json({ result: 'stopped' });
   await dropRef(env, ref);
-  return c.json(await outcome(env, slug, g, p, linkLayout(l.layout, l.fields)));
+  return c.json(await outcome(env, slug, g, p, linkLayout(l.layout, l.fields), l.kind));
 });
 
 // Page 1: identity (+ any other page-1 fields) and the mandatory consent. No uploads here.
@@ -423,7 +426,8 @@ publicForm.post('/:slug/lookup', async (c) => {
       await markForm(env, ng.id, slug, false);
       await logForm(env, ng.id, ng.token, `${fname} ${lname}`, 'FORM SUBMITTED', st, `${consent}; new applicant${st !== 'pending_review' ? `; status set by form: ${st}` : ''}`);
       const ngr = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(ng.id).first<Guest>();
-      return c.json(await newPersonResult(env, slug, ngr!, p, L));
+      p.fresh = true;
+      return c.json(await newPersonResult(env, slug, ngr!, p, L, link.kind));
     }
     await logForm(env, '', '', `${fname} ${lname}`, 'FORM SUBMITTED', 'not found', consent);
     return c.json({ result: 'more_info', ref: await newRef(env, slug, p) });
@@ -437,7 +441,7 @@ publicForm.post('/:slug/lookup', async (c) => {
     if (missing.length) return c.json({ result: 'need_more', fields: missing, ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'missing', first: undefined, only: missing }) });
   }
   await applySubmitStatus(env, g, link);
-  return c.json(await outcome(env, slug, g, p, L));
+  return c.json(await outcome(env, slug, g, p, L, link.kind));
 });
 
 // Later pages: new applicants (all later pages), flagged people (asked for more instead of being told),
@@ -451,6 +455,7 @@ publicForm.post('/:slug/apply', async (c) => {
   const ref = str(f.get('ref'), 40);
   const p = await takeRef(env, slug, ref, ['apply', 'review', 'missing']);
   if (!p) return c.json({ error: 'This application has timed out. Please start again.' }, 400);
+  if (p.mode === 'apply') p.fresh = true; // a brand-new applicant is created below
   const defs = await loadDefs(env);
   const items = p.mode === 'missing' ? laterItems(L).filter((i) => (p.only || []).includes(i.id)) : laterItems(L);
   // Validate every answer and file (applicant + family) before writing anything, so a bad photo leaves no half-saved application.
@@ -475,8 +480,8 @@ publicForm.post('/:slug/apply', async (c) => {
   if (col.family) await addFamily(env, col.family, slug, { id: g.id, email: g.email || p.email, phone: g.phone || p.phone, pd: digits(g.phone || p.phone) });
   const what = [col.licence ? 'Licence front+back' : 'Details', col.files.length ? `${col.files.length} file(s)` : '', col.family?.fam.length ? `${col.family.fam.length} family member(s)` : ''].filter(Boolean).join('; ');
   await logForm(env, g.id, g.token, `${p.fname} ${p.lname}`, 'MORE INFO SUBMITTED', g.status, what + (p.mode === 'apply' && st !== 'pending_review' ? `; status set by form: ${st}` : ''));
-  if (p.mode === 'missing') { await applySubmitStatus(env, g, link); return c.json(await outcome(env, slug, g, p, L)); }
-  if (p.mode === 'apply') return c.json(await newPersonResult(env, slug, g, p, L));
+  if (p.mode === 'missing') { await applySubmitStatus(env, g, link); return c.json(await outcome(env, slug, g, p, L, link.kind)); }
+  if (p.mode === 'apply') return c.json(await newPersonResult(env, slug, g, p, L, link.kind));
   return c.json({ result: 'received' });
 });
 
@@ -961,6 +966,23 @@ checkinAdmin.patch('/links/:slug', async (c) => {
   await c.env.DB.prepare('UPDATE checkin_links SET active = ? WHERE slug = ?').bind(b.active ? 1 : 0, slug).run();
   await audit(c.env, actor(c), b.active ? 'checkin.link-enable' : 'checkin.link-disable', slug.slice(0, 6) + '...', clientIp(c), c.get('user').id);
   return c.json({ ok: true });
+});
+// Every form link's QR code in one zip (SVG files), for printing or sending out together.
+checkinAdmin.get('/links-qr.zip', async (c) => {
+  const rows = (await c.env.DB.prepare('SELECT slug, label FROM checkin_links ORDER BY created_at DESC').all<{ slug: string; label: string }>()).results;
+  if (!rows.length) return c.json({ error: 'No form links yet.' }, 404);
+  const origin = new URL(c.req.url).origin, used = new Set<string>();
+  const files = rows.map((l) => {
+    const qr = qrcode(0, 'M');
+    qr.addData(`${origin}/f/${l.slug}`);
+    qr.make();
+    const base = (l.label || '').replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'form';
+    let name = `qr-${base}.svg`, n = 2;
+    while (used.has(name)) name = `qr-${base}-${n++}.svg`;
+    used.add(name);
+    return { name, data: qr.createSvgTag({ cellSize: 10, margin: 40 }) };
+  });
+  return new Response(zipStore(files), { headers: { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="form-qr-codes.zip"' } });
 });
 // QR code for a form link, as SVG (prints sharp at any size). ?download=1 saves it as a file.
 checkinAdmin.get('/links/:slug/qr.svg', async (c) => {

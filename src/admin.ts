@@ -216,6 +216,14 @@ async function target(c: any): Promise<Target | Response> {
   if (isOwnerEmail(c.env, u.email) && !isOwner(c.env, c.get('user'))) return c.json({ error: 'Only the portal owner can change the owner login.' }, 403);
   // Only the owner or a super admin may change a super admin's login.
   if (u.role === 'admin' && u.superAdmin && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can change a super admin login.' }, 403);
+  // Someone holding a powerful role (access roles, backups, Sign in as...) can only be reset, disabled, re-roled or deleted
+  // by someone who can manage access roles; otherwise a 'users' admin could reset their password and sign in as them.
+  if (!c.get('owner') && !c.get('pages').has('roles')) {
+    const roles = await allRoles(c.env);
+    if ((await rolesOf(c.env, u)).some((id) => { const r = roles.find((x) => x.id === id); return r && isPowerRole(r); })) {
+      return c.json({ error: 'Only someone who can manage access roles can change this login.' }, 403);
+    }
+  }
   return u;
 }
 const isSelf = (c: any, id: string) => c.get('user').id === id;
@@ -252,6 +260,8 @@ admin.post('/users/:id/role', async (c) => {
   const level = parseLevel(b?.role);
   if (isOwnerEmail(c.env, u.email) && level !== 'admin') return c.json({ error: 'The owner login is always an administrator.' }, 400);
   if ((level === 'super_admin' || levelOf(u) === 'super_admin') && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can grant or remove super admin.' }, 403);
+  const why = checkRoleChange(c, await rolesOf(c.env, u), [LEVEL_ROLE[level]], await allRoles(c.env));
+  if (why) return c.json({ error: why }, 403);
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE "user" SET role = ?, "superAdmin" = ?, "updatedAt" = ? WHERE id = ?').bind(level === 'user' ? 'user' : 'admin', level === 'super_admin' ? 1 : 0, nowIso(), u.id),
     c.env.DB.prepare('DELETE FROM session WHERE "userId" = ?').bind(u.id),

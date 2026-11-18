@@ -549,6 +549,12 @@ const recent = async (env: Env, limit: number, eventId = '') =>
 gate.get('/stats', async (c) => c.json({ ...(await gateStats(c.env, c.get('event')?.id)), event: c.get('event') }));
 gate.get('/recent', async (c) => c.json({ rows: await recent(c.env, 10, c.get('event')?.id) }));
 
+// Looking people up by code or name is rate limited per login, so a gate login cannot page through the whole guest list.
+const gateLookupLimit = async (c: any, next: any) =>
+  (await throttled(c.env, `gatelook:${c.get('user').id}`, 120, 60)) ? c.json({ error: 'Too many lookups - slow down.' }, 429) : next();
+gate.use('/search', gateLookupLimit);
+gate.use('/guest/*', gateLookupLimit);
+
 gate.get('/search', async (c) => {
   const q = str(c.req.query('q'), 60).toLowerCase();
   if (q.length < 2) return c.json({ rows: [] });

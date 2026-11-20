@@ -15,7 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "better-auth": "^1.7.14",
+    "better-auth": "^1.7.25",
     "hono": "^4.13.16",
     "kysely": "^0.29.8",
     "kysely-d1": "^0.4.0",

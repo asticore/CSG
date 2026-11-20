@@ -72,7 +72,7 @@ export function buildApp(env: Env) {
   };
 }
 
-const TABLES = ['sweep_targets', 'sweeps', 'incidents', 'training_completions', 'training_modules', 'gate_logs', 'user_roles', 'time_clock', 'event_items', 'event_roles', 'events', 'audit_log', 'page_access', 'staff', 'account', '"user"'];
+const TABLES = ['"twoFactor"', 'session', 'verification', 'sweep_targets', 'sweeps', 'incidents', 'training_completions', 'training_modules', 'gate_logs', 'user_roles', 'time_clock', 'event_items', 'event_roles', 'events', 'audit_log', 'page_access', 'staff', 'account', '"user"'];
 
 /** Wipe the tables these tests touch and seed a small cast of logins. */
 export async function reset(env: Env) {

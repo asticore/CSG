@@ -17,6 +17,8 @@ export const SUBMIT_STATUSES = ['pending_review', 'approved', 'conditional'];
 const submitStatusOf = (v: unknown) => (SUBMIT_STATUSES.includes(v as string) ? (v as string) : 'pending_review');
 const RELS = ['Kid', 'Spouse', 'Parent', 'Uncle/Aunt', 'Relative'];
 const TOKEN_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols: no I, O, 0, 1
+const TOKEN_LEN = 6; // 32^6 = 1 billion codes. Codes issued before this change are 4 characters and still work.
+const CODE_RE = /^[A-Z0-9]{4,6}$/;
 const SLUG_RE = /^[A-Za-z0-9]{24}$/;
 const MAX_LICENCE = 8 * 1024 * 1024;
 
@@ -25,7 +27,7 @@ const name = (v: unknown) => str(v, 60).replace(/[<>]/g, '');
 
 function randomToken(): string {
   // 256 is a multiple of 32, so b % 32 is unbiased.
-  return [...crypto.getRandomValues(new Uint8Array(4))].map((b) => TOKEN_CHARS[b % 32]).join('');
+  return [...crypto.getRandomValues(new Uint8Array(TOKEN_LEN))].map((b) => TOKEN_CHARS[b % 32]).join('');
 }
 function randomSlug(len = 24): string {
   const a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -215,16 +217,16 @@ async function addFamily(env: Env, v: FamilyV, slug: string, parent: { id: strin
   const now = new Date().toISOString();
   for (let i = 0; i < v.fam.length; i++) {
     const m = v.fam[i];
-    const keys = v.photos[i] ? await putLicence(env, v.photos[i]!) : null;
     const ex = await env.DB.prepare('SELECT id, license_r2_key, license_back_r2_key FROM guests WHERE parent_id = ? AND lower(first_name) = ? AND lower(last_name) = ?').bind(parent.id, m.fname.toLowerCase(), m.lname.toLowerCase()).first<any>();
     if (ex) {
-      if (keys) {
-        await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, age = ?, updated_at = datetime('now') WHERE id = ?`).bind(keys.front, keys.back, m.age, ex.id).run();
-        const old = [ex.license_r2_key, ex.license_back_r2_key].filter(Boolean);
-        if (old.length) await env.FILES.delete(old);
+      // Already in the family: only fill a missing ID photo, never replace one (a stranger who knows the names could swap it).
+      if (v.photos[i] && !ex.license_r2_key && !ex.license_back_r2_key) {
+        const keys = await putLicence(env, v.photos[i]!);
+        await env.DB.prepare(`UPDATE guests SET license_r2_key = ?, license_back_r2_key = ?, age = coalesce(age, ?), updated_at = datetime('now') WHERE id = ?`).bind(keys.front, keys.back, m.age, ex.id).run();
       }
       continue;
     }
+    const keys = v.photos[i] ? await putLicence(env, v.photos[i]!) : null;
     const g = await insertGuest(env, { first_name: m.fname, last_name: m.lname, email: parent.email, phone: parent.phone, phone_digits: parent.pd, status: 'pending_review', is_primary: 0, parent_id: parent.id, family_rel: m.rel, age: m.age, license_r2_key: keys?.front ?? null, license_back_r2_key: keys?.back ?? null, source: 'family', link_slug: slug, terms_accepted_at: now });
     await markForm(env, g.id, slug, false);
     await logForm(env, g.id, g.token, `${m.fname} ${m.lname}`, 'FAMILY ADDED', 'pending_review', `${m.rel}${m.age !== null ? ', age ' + m.age : ''}`);
@@ -309,25 +311,34 @@ async function putAnswers(env: Env, guestId: string, slug: string, answers: Answ
  * (they identify the person). With `onlyNew`, blank answers never wipe what is on file.
  * Returns true if anything actually changed (so the person needs screening again).
  */
-async function updateGuest(env: Env, g: any, slug: string, c: Collected, onlyNew: boolean): Promise<boolean> {
+async function updateGuest(env: Env, g: any, slug: string, c: Collected, onlyNew: boolean): Promise<{ changed: boolean; ignored: string[] }> {
+  // The public form never overwrites what is on file: anyone who knows a name and an email could otherwise edit that person's record,
+  // swap their ID photo, or reset their screening. It only fills blanks. Differences are returned so staff can be told.
   const set: Record<string, string> = {};
+  const ignored: string[] = [];
   for (const [k, v] of Object.entries(c.cols)) {
-    if ((k === 'email' || k === 'phone' || k === 'phone_digits') && (g[k] || !v)) continue;
-    if (onlyNew && !v) continue;
-    if (String(g[k] ?? '') !== v) set[k] = v;
+    if (!v) continue;
+    if (k === 'phone_digits') { if (!g.phone_digits && c.cols.phone && !g.phone) set[k] = v; continue; }
+    if (g[k]) { if (String(g[k]) !== v && k !== 'email' && k !== 'phone') ignored.push(k); continue; }
+    set[k] = v;
   }
+  void onlyNew;
   let keys: { front: string; back: string } | null = null;
+  if (c.licence && (g.license_r2_key || g.license_back_r2_key)) { ignored.push('ID photo'); c.licence = null; }
   if (c.licence) { keys = await putLicence(env, c.licence); set.license_r2_key = keys.front; set.license_back_r2_key = keys.back; }
   const cols = Object.keys(set);
   if (cols.length) await env.DB.prepare(`UPDATE guests SET ${cols.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`).bind(...cols.map((k) => set[k]), g.id).run();
-  if (keys) { const old = [g.license_r2_key, g.license_back_r2_key].filter(Boolean); if (old.length) await env.FILES.delete(old); }
-  let answers = c.answers;
-  if (answers.length) {
-    const cur = new Map((await env.DB.prepare('SELECT field_id, value FROM guest_answers WHERE guest_id = ?').bind(g.id).all<any>()).results.map((r) => [r.field_id, r.value as string]));
-    answers = answers.filter((a) => (onlyNew ? !!a.value : true) && cur.get(a.id) !== a.value);
+  let answers = c.answers, files = c.files;
+  if (answers.length || files.length) {
+    const cur = new Map((await env.DB.prepare('SELECT field_id, value, file_r2_key FROM guest_answers WHERE guest_id = ?').bind(g.id).all<any>()).results.map((r) => [r.field_id, r as { value: string; file_r2_key: string | null }]));
+    const have = (id: string) => { const x = cur.get(id); return !!x && (!!x.value || !!x.file_r2_key); };
+    for (const a of answers) if (a.value && have(a.id) && cur.get(a.id)!.value !== a.value) ignored.push(a.id);
+    for (const f of files) if (have(f.id)) ignored.push(f.id);
+    answers = answers.filter((a) => !!a.value && !have(a.id));
+    files = files.filter((f) => !have(f.id));
   }
-  await putAnswers(env, g.id, slug, answers, c.files);
-  return cols.length > 0 || answers.length > 0 || c.files.length > 0;
+  await putAnswers(env, g.id, slug, answers, files);
+  return { changed: cols.length > 0 || answers.length > 0 || files.length > 0, ignored };
 }
 
 /** Required fields on later pages that this (returning) guest has nothing on file for. */
@@ -348,8 +359,9 @@ async function missingFor(env: Env, g: any, L: Layout, defs: Map<string, FieldDe
 
 /** What the guest sees once identity and required details are settled. Rejected is never shown: it asks for more information. */
 async function outcome(env: Env, slug: string, g: Guest, p: Pending, L: Layout, kind: string) {
-  // Pre-check forms are for screened events: anyone who guesses a name + email must not learn a guest's (or family's) entry code. The code goes to the guest from staff.
-  const hide = kind === 'precheck' && !p.fresh; // fresh = this very submission created the guest, so they are looking at their own result
+  // Anyone who guesses a name + email must not learn a guest's (or family's) entry code, on any kind of form. The code goes to the guest from staff; gate staff can find people by name.
+  void kind;
+  const hide = !p.fresh; // fresh = this very submission created the guest, so they are looking at their own result
   if (g.status === 'rejected') return L.pages.length > 1 ? { result: 'more_info', ref: await newRef(env, slug, { ...p, guestId: g.id, mode: 'review', first: undefined, only: undefined }) } : { result: 'pending', watch: await watchRef(env, slug, p, g.id) };
   if (g.status === 'conditional') return { result: 'conditional', name: `${g.first_name} ${g.last_name}` };
   if (g.status === 'pending_review') return { result: 'pending', watch: await watchRef(env, slug, p, g.id) };
@@ -433,8 +445,9 @@ publicForm.post('/:slug/lookup', async (c) => {
     return c.json({ result: 'more_info', ref: await newRef(env, slug, p) });
   }
   await env.DB.prepare(`UPDATE guests SET terms_accepted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(g.id).run();
-  const changed = await updateGuest(env, g, slug, col, true);
-  await markForm(env, g.id, slug, changed);
+  const upd = await updateGuest(env, g, slug, col, true);
+  await markForm(env, g.id, slug, upd.changed);
+  if (upd.ignored.length) await env.DB.prepare('INSERT INTO guest_notes (guest_id, author_name, body) VALUES (?, ?, ?)').bind(g.id, 'Guest form', `Someone resubmitted the form with different details (${[...new Set(upd.ignored)].join(', ')}). The details on file were kept. If this was not the guest, check the form activity log.`).run();
   await logForm(env, g.id, g.token, `${g.first_name} ${g.last_name}`, 'FORM SUBMITTED', g.status, consent);
   if (g.status !== 'rejected') {
     const missing = await missingFor(env, g, L, defs);
@@ -472,8 +485,8 @@ publicForm.post('/:slug/apply', async (c) => {
   } else {
     g = await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<any>();
     if (!g) return c.json({ error: 'Please start again.' }, 400);
-    await updateGuest(env, g, slug, col, p.mode === 'missing');
-    if (p.mode === 'review') await env.DB.prepare('INSERT INTO guest_notes (guest_id, author_name, body) VALUES (?, ?, ?)').bind(g.id, 'Guest form', 'More information submitted by the guest (status unchanged).').run();
+    const upd = await updateGuest(env, g, slug, col, p.mode === 'missing');
+    if (p.mode === 'review' || upd.ignored.length) await env.DB.prepare('INSERT INTO guest_notes (guest_id, author_name, body) VALUES (?, ?, ?)').bind(g.id, 'Guest form', `More information submitted through the form (status unchanged).${upd.ignored.length ? ` Not applied because something is already on file: ${[...new Set(upd.ignored)].join(', ')}. Ask the guest to bring ID to the gate.` : ''}`).run();
   }
   await dropRef(env, ref);
   await markForm(env, g.id, slug, true);
@@ -573,14 +586,15 @@ gate.get('/search', async (c) => {
 // Full picture of one attendee for the gate: status, contact, whole family group, notes, ID photo flags.
 gate.get('/guest/:token', async (c) => {
   const code = c.req.param('token').toUpperCase();
-  if (!/^[A-Z0-9]{4}$/.test(code)) return c.json({ error: 'Bad code' }, 400);
+  if (!CODE_RE.test(code)) return c.json({ error: 'Bad code' }, 400);
   const g = await c.env.DB.prepare('SELECT * FROM guests WHERE token = ?').bind(code).first<any>();
   if (!g) return c.json({ error: 'Not found' }, 404);
   const head = g.parent_id || g.id; // the primary of this group
   const group = (await c.env.DB.prepare(
     `SELECT id, first_name, last_name, token, status, checked_in, is_primary, family_rel FROM guests WHERE id = ? OR parent_id = ? ORDER BY is_primary DESC, created_at`,
   ).bind(head, head).all()).results;
-  const { license_r2_key, license_back_r2_key, phone_digits, link_slug, source, ...rest } = g;
+  // The gate sees what it needs to admit someone, not their contact details (no email, phone or social handle).
+  const { license_r2_key, license_back_r2_key, phone_digits, link_slug, source, email, phone, social_handle, ...rest } = g;
   return c.json({
     guest: { ...rest, has_front: !!license_r2_key, has_back: !!license_back_r2_key },
     group, notes: await listNotes(c.env, g.id),
@@ -597,7 +611,7 @@ gate.post('/action', async (c) => {
   const env = c.env, u = c.get('user');
   const b: any = await c.req.json().catch(() => ({}));
   const code = str(b.code, 8).toUpperCase(), action = b.action === 'out' ? 'out' : 'in';
-  if (!/^[A-Z0-9]{4}$/.test(code)) return c.json({ tone: 'warn', message: 'Please enter a valid 4-character code.' });
+  if (!CODE_RE.test(code)) return c.json({ tone: 'warn', message: 'Please enter a valid code (4 to 6 characters).' });
   if (await throttled(env, `gate:${u.id}`, 120, 60)) return c.json({ tone: 'error', message: 'Too many lookups - slow down.' }, 429);
   const g = await env.DB.prepare('SELECT * FROM guests WHERE token = ?').bind(code).first<Guest>();
   if (!g) return c.json({ tone: 'error', message: `Token #${code} not found in roster.` });

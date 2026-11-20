@@ -323,6 +323,12 @@ admin.put('/access/:id', async (c) => {
   const b: any = await c.req.json().catch(() => ({}));
   const level = levelOf(u);
   const pages = level === 'super_admin' || isOwnerEmail(c.env, u.email) ? [] : cleanPages(b?.pages, level);
+  // Power pages (access roles, Field/Tag library, backups, Sign in as) can only be handed out or taken back by the owner or a super admin,
+  // and nobody edits their own access. Without this, anyone holding 'roles' could give themselves backups or Sign in as.
+  const cur = (await c.env.DB.prepare('SELECT page FROM page_access WHERE subject = ?').bind(`user:${u.id}`).all<{ page: string }>()).results.map((x) => x.page);
+  const changedPowers = [...cur.filter((k) => !pages.includes(k)), ...pages.filter((k) => !cur.includes(k))].filter((k) => POWER.has(k));
+  if (changedPowers.length && !c.get('owner')) return c.json({ error: 'Only the owner or a super admin can give or remove the access roles, Field Library, Tag Library, backups or Sign in as permissions.' }, 403);
+  if (isSelf(c, u.id) && !c.get('owner')) return c.json({ error: 'You cannot change your own access.' }, 400);
   await c.env.DB.batch(pageStmts(c.env, u.id, pages));
   await audit(c.env, actor(c), 'user.pages', `${u.email}: ${pages.join(',') || '(role defaults only)'}`, clientIp(c), c.get('user').id);
   return c.json({ ok: true, pages });

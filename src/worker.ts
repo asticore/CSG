@@ -68,15 +68,36 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 
-// Cap request bodies (content-length) before any parsing: 4 MB for data saves, 20 KB for everything else.
+// Cap request bodies before any parsing: 4 MB for data saves, 9 MB-ish for uploads, 20 KB for everything else.
+// The Content-Length header is only a hint (a chunked request has none, or can lie), so the real bytes are counted as they are read.
+const bodyLimit = (path: string) =>
+  path === '/api/data' ? 4_100_000 : path === '/api/branding/logo' ? 2_200_000 : path === '/api/training-admin/image' ? 5_400_000 : /^\/api\/public\/form\/[A-Za-z0-9]+\/(apply|family)$/.test(path) ? 60_000_000 : 20_000;
+
 app.use('/api/*', async (c, next) => {
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
-    const len = Number(c.req.header('content-length') || 0);
-    const path = new URL(c.req.url).pathname;
-    // 4 MB for data saves, 9 MB for the public form (ID photo), 20 KB elsewhere. The upload route re-checks the file itself.
-    const max = path === '/api/data' ? 4_100_000 : path === '/api/branding/logo' ? 2_200_000 : path === '/api/training-admin/image' ? 5_400_000 : /^\/api\/public\/form\/[A-Za-z0-9]+\/(apply|family)$/.test(path) ? 60_000_000 : 20_000;
-    if (len > max) return c.json({ error: 'Payload too large' }, 413);
+  if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) return next();
+  const max = bodyLimit(new URL(c.req.url).pathname);
+  const declared = c.req.header('content-length');
+  if (declared !== undefined && (!/^\d+$/.test(declared) || Number(declared) > max)) return c.json({ error: 'Payload too large' }, 413);
+  const body = c.req.raw.body;
+  if (!body) return next();
+  // Read at most max + 1 bytes; refuse as soon as the limit is crossed, then hand the handlers an ordinary request with the bytes read.
+  const reader = body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) { await reader.cancel().catch(() => {}); return c.json({ error: 'Payload too large' }, 413); }
+    parts.push(value);
   }
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const part of parts) { buf.set(part, off); off += part.byteLength; }
+  const headers = new Headers(c.req.raw.headers);
+  headers.delete('transfer-encoding');
+  headers.set('content-length', String(total));
+  c.req.raw = new Request(c.req.raw.url, { method: c.req.raw.method, headers, body: buf });
   await next();
 });
 

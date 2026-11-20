@@ -4214,6 +4214,94 @@ function pwModal(forced) {
     };
   });
 }
+
+/* ---- two-step sign-in (authenticator app + backup codes) ---- */
+// Raw fetch: a wrong code answers 401, which api() would treat as "signed out".
+async function mfaPost(path, body) {
+  const r = await fetch('/api/auth/two-factor/' + path, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(r.status === 429 ? (j.message || 'Too many attempts. Try again later.') : j.message || 'Request failed (' + r.status + ')'), { status: r.status, code: j.code });
+  return j;
+}
+function qrSvg(text) {
+  const q = window.qrcode(0, 'M'); q.addData(text); q.make();
+  return q.createSvgTag({ cellSize: 5, margin: 4, scalable: true });
+}
+const codesHtml = codes => `<pre class="mfacodes" style="columns:2;margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:10px;font:600 14px/1.8 ui-monospace,monospace;user-select:all">${codes.map(esc).join('\n')}</pre>`;
+// Turn two-step sign-in on. forced = required for this login: it cannot be closed until it is done.
+function mfaSetupModal(forced) {
+  return new Promise(res => {
+    const m = modal(`<h2>Set up two-step sign-in</h2><div id="mf_body"></div>`);
+    if (forced) { m.parentElement.dataset.locked = '1'; }
+    const body = $('#mf_body', m);
+    const bye = ok => { closeModal(); res(ok); };
+    const step1 = () => {
+      body.innerHTML = `${forced ? '<p>Your login needs two-step sign-in. You will need an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator or Authy.</p>' : '<p>You will need an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator or Authy.</p>'}
+        <label class="full">Your password, to confirm it is you<input id="mf_pw" type="password" autocomplete="current-password"></label>
+        <div class="acts">${forced ? '<button class="b" id="mf_out">Sign out</button>' : '<button class="b" id="mf_x">Cancel</button>'}<button class="b p" id="mf_go">Continue</button></div>`;
+      if (forced) $('#mf_out', m).onclick = signOut; else $('#mf_x', m).onclick = () => bye(false);
+      $('#mf_pw', m).focus();
+      $('#mf_go', m).onclick = async () => {
+        try { const r = await mfaPost('enable', { password: $('#mf_pw', m).value }); step2(r); }
+        catch (e) { alert(e.code === 'INVALID_PASSWORD' ? 'That password is not right.' : e.message); }
+      };
+    };
+    const step2 = r => {
+      const secret = (new URL(r.totpURI).searchParams.get('secret')) || '';
+      body.innerHTML = `<p><b>1.</b> In your authenticator app choose <i>Add account</i> and scan this picture.</p>
+        <div style="width:200px;max-width:100%;margin:6px auto;background:#fff;padding:6px;border-radius:10px">${qrSvg(r.totpURI)}</div>
+        <p class="small mut" style="text-align:center">Can't scan? Type this key in: <b style="user-select:all;word-break:break-all">${esc(secret.match(/.{1,4}/g)?.join(' ') || secret)}</b></p>
+        <p><b>2.</b> Enter the 6-digit code the app shows now.</p>
+        <label class="full">Code<input id="mf_c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*"></label>
+        <div class="acts"><button class="b p" id="mf_ok">Turn on</button></div>`;
+      $('#mf_c', m).focus();
+      $('#mf_ok', m).onclick = async () => {
+        try { await mfaPost('verify-totp', { code: $('#mf_c', m).value.trim() }); step3(r.backupCodes); }
+        catch (e) { alert(e.status === 401 ? 'That code is not right. Check the time on your phone and try the newest code.' : e.message); }
+      };
+    };
+    const step3 = codes => {
+      body.innerHTML = `<p><b>Two-step sign-in is on.</b> Save these backup codes somewhere safe, away from your phone (for example a password manager). If you lose your phone, each code lets you sign in once. They will not be shown again.</p>
+        ${codesHtml(codes)}
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="b" id="mf_cp">Copy</button><button class="b" id="mf_dl">Download</button></div>
+        <label style="flex-direction:row;align-items:center;gap:6px;display:flex;margin-top:12px"><input type="checkbox" id="mf_saved"> I have saved my backup codes</label>
+        <div class="acts"><button class="b p" id="mf_done" disabled>Done</button></div>`;
+      $('#mf_cp', m).onclick = () => { try { navigator.clipboard.writeText(codes.join('\n')); toast('Copied'); } catch (e) {} };
+      $('#mf_dl', m).onclick = () => download('csg-backup-codes.txt', 'CSG Portal backup codes (each works once)\n\n' + codes.join('\n') + '\n', 'text/plain');
+      $('#mf_saved', m).onchange = e => { $('#mf_done', m).disabled = !e.target.checked; };
+      $('#mf_done', m).onclick = () => bye(true);
+    };
+    step1();
+  });
+}
+// Ask for the current password in a proper password box (prompt() would show it in plain text).
+function askPassword(title, text, ok) {
+  return new Promise(res => {
+    const m = modal(`<h2>${esc(title)}</h2><p>${esc(text)}</p><label class="full">Your password<input id="ap_pw" type="password" autocomplete="current-password"></label><div class="acts"><button class="b" id="ap_x">Cancel</button><button class="b p" id="ap_ok">${esc(ok)}</button></div>`);
+    $('#ap_pw', m).focus();
+    const go = () => { const v = $('#ap_pw', m).value; closeModal(); res(v || null); };
+    $('#ap_x', m).onclick = () => { closeModal(); res(null); };
+    $('#ap_ok', m).onclick = go;
+    $('#ap_pw', m).addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  });
+}
+async function mfaCodesModal() {
+  const pw = await askPassword('New backup codes', 'Enter your password to make a new set. The old codes stop working.', 'Make new codes');
+  if (!pw) return;
+  try {
+    const r = await mfaPost('generate-backup-codes', { password: pw });
+    const m = modal(`<h2>New backup codes</h2><p>Save these somewhere safe. Each works once, and the old ones no longer work.</p>${codesHtml(r.backupCodes)}<div class="acts"><button class="b" id="bc_dl">Download</button><button class="b p" id="bc_x">Done</button></div>`);
+    $('#bc_x', m).onclick = closeModal;
+    $('#bc_dl', m).onclick = () => download('csg-backup-codes.txt', 'CSG Portal backup codes (each works once)\n\n' + r.backupCodes.join('\n') + '\n', 'text/plain');
+  } catch (e) { alert(e.code === 'INVALID_PASSWORD' ? 'That password is not right.' : e.message); }
+}
+async function mfaOff() {
+  const warn = me.mfa && me.mfa.required ? 'Two-step sign-in is required for your login, so you will be asked to set it up again straight away (use this to move to a new phone).' : 'Your login will be protected by your password only.';
+  const pw = await askPassword('Turn off two-step sign-in?', warn + ' Enter your password to confirm.', 'Turn off');
+  if (!pw) return;
+  try { await mfaPost('disable', { password: pw }); toast('Two-step sign-in is off'); location.reload(); }
+  catch (e) { alert(e.code === 'INVALID_PASSWORD' ? 'That password is not right.' : e.message); }
+}
 async function signOut() {
   try { await flushSave(); await fetch('/api/auth/sign-out', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch (e) {}
   location.replace('/login');
@@ -4222,6 +4310,9 @@ async function showData() {
   const m = modal(`<h2>Account &amp; backups</h2>
     <p><b>${esc(me.name)}</b> <span class="mut">${esc(me.email)}</span> <span class="tag">${esc(roleLabel({ ...me, owner: me.primaryOwner }))}</span></p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${me.impersonating ? '' : '<button class="b" id="a_pw">Change password</button>'}<button class="b d" id="a_out">${me.impersonating ? 'Sign out completely' : 'Sign out'}</button></div>
+    ${me.impersonating ? '' : `<p class="thlbl" style="margin:16px 0 6px">Two-step sign-in</p>
+    <p class="small" style="margin:0 0 8px">${me.mfa && me.mfa.enabled ? '<span class="tag g">On</span> You enter a code from your authenticator app after your password.' : `<span class="tag w">Off</span> ${me.mfa && me.mfa.required ? 'Required for your login.' : 'Adds a code from your phone after your password.'}`}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${me.mfa && me.mfa.enabled ? '<button class="b" id="a_bc">New backup codes</button><button class="b" id="a_moff">Turn off</button>' : '<button class="b p" id="a_mon">Turn on</button>'}</div>`}
     <p class="thlbl" style="margin:16px 0 6px">Appearance</p>${themeSeg()}
     ${canData() ? `<p class="small mut" style="margin-top:14px">Data is saved to the secure CSG database automatically. A full backup is also taken every night and the last 30 are kept.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -4233,6 +4324,9 @@ async function showData() {
     <div class="acts"><button class="b" id="c_x">Close</button></div>`);
   $('#c_x', m).onclick = closeModal;
   if ($('#a_pw', m)) $('#a_pw', m).onclick = () => pwModal(false);
+  if ($('#a_mon', m)) $('#a_mon', m).onclick = async () => { if (await mfaSetupModal(false)) location.reload(); };
+  if ($('#a_bc', m)) $('#a_bc', m).onclick = mfaCodesModal;
+  if ($('#a_moff', m)) $('#a_moff', m).onclick = mfaOff;
   $('#a_out', m).onclick = signOut;
   if (!canData()) return;
   $('#c_dl', m).onclick = backupDownload;
@@ -4367,7 +4461,7 @@ function viewPeople() {
     const u = r.u;
     if (!u) return r.s && r.s.userId ? '<span class="tag g">Login</span>' : L && r.s ? `<span class="tag w">No login yet</span> <button class="b sm p" data-act="ulogin" data-id="${esc(r.s.id)}" ${r.s.email ? '' : 'disabled title="Add an email address first (Edit)"'}>Issue login</button>` : '<span class="tag">No login</span>';
     return `${(u.owner ? ['Owner'] : u.roles.map(roleName)).map(n => `<span class="tag ${u.role === 'admin' ? 'g' : ''}">${esc(n)}</span>`).join(' ')}
-      ${u.banned ? ' <span class="tag r">Disabled</span>' : u.mustChange ? ' <span class="tag w">Must set password</span>' : ''}
+      ${u.banned ? ' <span class="tag r">Disabled</span>' : u.mustChange ? ' <span class="tag w">Must set password</span>' : ''}${u.twoFactor ? ' <span class="tag g" title="Two-step sign-in is on">2-step</span>' : u.mfaRequired && !u.banned ? ' <span class="tag w" title="Required, not set up yet">2-step needed</span>' : ''}
       <div class="small mut">Last sign-in: ${u.lastSignIn ? esc(new Date(u.lastSignIn).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })) : 'never'}</div>`;
   };
   const rows = list.map(r => {
@@ -4442,11 +4536,13 @@ async function accessModal(id) {
   const u = (ui.users || []).find(x => x.id === id); if (!u) return;
   if (!ui.roles) await loadRoles();
   let R = [...u.roles], A = null, direct = [];
-  const m = modal(`<h2>Access: ${esc(u.name)}</h2><p class="small mut" style="margin-top:0">${esc(u.email)} &middot; ${u.banned ? '<span class="tag r">Disabled</span>' : u.mustChange ? '<span class="tag w">Must set password</span>' : '<span class="tag g">Active</span>'} &middot; last sign-in ${u.lastSignIn ? esc(new Date(u.lastSignIn).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })) : 'never'}</p>
+  const m = modal(`<h2>Access: ${esc(u.name)}</h2><p class="small mut" style="margin-top:0">${esc(u.email)} &middot; ${u.banned ? '<span class="tag r">Disabled</span>' : u.mustChange ? '<span class="tag w">Must set password</span>' : '<span class="tag g">Active</span>'} &middot; ${u.twoFactor ? '<span class="tag g">Two-step on</span>' : u.mfaRequired ? '<span class="tag w">Two-step required, not set up</span>' : '<span class="tag">No two-step</span>'} &middot; last sign-in ${u.lastSignIn ? esc(new Date(u.lastSignIn).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })) : 'never'}</p>
     <div class="grid2"><div class="full fld">Roles - they get the pages of every role ticked${u.owner ? '' : `<div id="x_roles" style="margin-top:4px"></div>`}${u.owner ? '<p class="small mut">The owner always has everything.</p>' : ''}</div>
     ${hasPage('roles') && !u.owner ? '<div class="full fld">Extra pages for this person only<div id="x_pages" style="margin-top:4px"></div></div>' : ''}</div>
     <p class="small mut">Moving between a volunteer and an admin role signs them out so it applies straight away. Page changes apply on their next click.</p>
     <div class="bar" style="margin-top:10px"><b>Login</b><button class="b sm" data-act="ureset" data-id="${esc(u.id)}">Reset password</button>
+      ${u.twoFactor && u.id !== me.id ? `<button class="b sm" data-act="umfa" data-id="${esc(u.id)}" title="Lost phone: turns two-step sign-in off and signs them out">Reset two-step</button>` : ''}
+      ${!u.owner && !u.superAdmin ? `<button class="b sm" data-act="umfareq" data-id="${esc(u.id)}" data-v="${u.mfaRequired ? 0 : 1}">${u.mfaRequired ? 'Make two-step optional' : 'Require two-step'}</button>` : ''}
       <button class="b sm" data-act="uban" data-id="${esc(u.id)}" data-v="${u.banned ? 0 : 1}">${u.banned ? 'Enable login' : 'Disable login'}</button>
       ${hasPage('impersonate') && !u.banned && (me.primaryOwner || (!u.owner && !u.superAdmin)) ? `<button class="b sm" data-act="uimp" data-id="${esc(u.id)}" title="Use the portal as this person for up to 1 hour">Sign in as</button>` : ''}
       <button class="b sm d" data-act="udel" data-id="${esc(u.id)}">Delete login</button></div>
@@ -4479,6 +4575,12 @@ async function userAction(d) {
     if (d.act === 'ureset') {
       if (!confirm(`Reset the password for ${nm}? They will be signed out everywhere and must choose a new password.`)) return;
       const r = await api('POST', `/api/admin/users/${d.id}/reset`, {}); tempModal('Password reset', [{ name: nm, email: r.email, tempPassword: r.tempPassword }]);
+    } else if (d.act === 'umfa') {
+      if (!confirm(`Reset two-step sign-in for ${nm}? It is switched off and they are signed out everywhere.${u && u.mfaRequired ? ' They must set it up again at their next sign-in.' : ''} Only do this once you are sure it is really them (for example they phoned you).`)) return;
+      await api('POST', `/api/admin/users/${d.id}/mfa-reset`, {}); toast('Two-step sign-in reset');
+    } else if (d.act === 'umfareq') {
+      const on = d.v === '1';
+      await api('POST', `/api/admin/users/${d.id}/mfa-require`, { required: on }); toast(on ? 'Two-step sign-in is now required for them' : 'Two-step sign-in is now optional for them');
     } else if (d.act === 'uban') {
       const ban = d.v === '1'; if (ban && !confirm(`Disable ${nm}? They are signed out immediately and cannot sign in until re-enabled.`)) return;
       await api('POST', `/api/admin/users/${d.id}/ban`, { banned: ban }); toast(ban ? 'Login disabled' : 'Login enabled');
@@ -4641,10 +4743,11 @@ async function roleDel(id) {
 async function boot() {
   $('#view').innerHTML = '<p class="mut" style="padding:24px">Loading...</p>';
   try {
-    const setMe = s => { me = { ...s.user, pages: s.pages || [], owner: !!s.owner, primaryOwner: !!s.primaryOwner, superAdmin: !!s.superAdmin, impersonating: !!s.impersonating }; };
+    const setMe = s => { me = { ...s.user, mfa: s.mfa || {}, pages: s.pages || [], owner: !!s.owner, primaryOwner: !!s.primaryOwner, superAdmin: !!s.superAdmin, impersonating: !!s.impersonating }; };
     setMe(await api('GET', '/api/session'));
     $('#whoami').textContent = me.name;
     if (me.mustChangePassword) { await pwModal(true); setMe(await api('GET', '/api/session')); }
+    if (me.mfa && me.mfa.setupRequired) { await mfaSetupModal(true); setMe(await api('GET', '/api/session')); }
     paintImp();
     ui.tab = tabFromPath() || defaultTab();
     try { history.replaceState({ tab: ui.tab }, '', pathFor(ui.tab)); } catch (e) {}
@@ -6637,7 +6740,7 @@ document.addEventListener('click', e => {
     case 'uadd': addLoginModal(); break;
     case 'ubulk': bulkLogins(); break;
     case 'uaudit': ui.showAudit = !ui.showAudit; ui.audit = null; render(); break;
-    case 'ureset': case 'uban': case 'udel': userAction({ act: d.act, id: d.id, v: d.v }); break;
+    case 'ureset': case 'umfa': case 'umfareq': case 'uban': case 'udel': userAction({ act: d.act, id: d.id, v: d.v }); break;
     case 'uaccess': accessModal(d.id); break;
     case 'padd': addDetailsFor(d.id); break;
     case 'pmerge': mergeModal(); break;

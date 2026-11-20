@@ -144,7 +144,7 @@ async function createLogin(env: AppEnv['Bindings'], o: { email: string; name: st
 
 admin.get('/users', async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.role, u."superAdmin" AS superAdmin, u.banned, u."mustChangePassword" AS mustChange, u."createdAt" AS createdAt,
+    `SELECT u.id, u.name, u.email, u.role, u."superAdmin" AS superAdmin, u.banned, u."mustChangePassword" AS mustChange, u."twoFactorEnabled" AS twoFactor, u."mfaRequired" AS mfaReq, u."createdAt" AS createdAt,
             s.id AS staffId, s.name AS staffName,
             (SELECT MAX("createdAt") FROM session WHERE "userId" = u.id) AS lastSignIn
        FROM "user" u LEFT JOIN staff s ON s.user_id = u.id ORDER BY u.role, u.name`,
@@ -152,7 +152,8 @@ admin.get('/users', async (c) => {
   const ur = (await c.env.DB.prepare('SELECT user_id, role_id FROM user_roles').all<{ user_id: string; role_id: string }>()).results;
   return c.json({ users: rows.results.map((u: any) => {
     const mine = ur.filter((x) => x.user_id === u.id).map((x) => x.role_id);
-    return { ...u, superAdmin: u.role === 'admin' && !!u.superAdmin, owner: isOwnerEmail(c.env, u.email), roles: mine.length ? mine : [fallbackRole(u)] };
+    const owner = isOwnerEmail(c.env, u.email), superAdmin = u.role === 'admin' && !!u.superAdmin;
+    return { ...u, twoFactor: !!u.twoFactor, mfaRequired: owner || superAdmin || !!u.mfaReq, mfaReq: undefined, superAdmin, owner: isOwnerEmail(c.env, u.email), roles: mine.length ? mine : [fallbackRole(u)] };
   }) });
 });
 
@@ -238,6 +239,31 @@ admin.post('/users/:id/reset', async (c) => {
   ]);
   await audit(c.env, actor(c), 'user.reset-password', u.email, clientIp(c), c.get('user').id);
   return c.json({ email: u.email, tempPassword: pw });
+});
+
+// Lost phone: switch two-step sign-in off for a login and sign it out everywhere. If it is required they must set it up again
+// straight after their next sign-in. Their password is untouched (reset that separately if it may be known to someone else).
+admin.post('/users/:id/mfa-reset', async (c) => {
+  const u = await target(c); if (u instanceof Response) return u;
+  if (isSelf(c, u.id)) return c.json({ error: 'Use Account > Two-step sign-in to change your own.' }, 400);
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM "twoFactor" WHERE "userId" = ?').bind(u.id),
+    c.env.DB.prepare('UPDATE "user" SET "twoFactorEnabled" = 0, "updatedAt" = ? WHERE id = ?').bind(nowIso(), u.id),
+    c.env.DB.prepare('DELETE FROM session WHERE "userId" = ?').bind(u.id),
+    c.env.DB.prepare('DELETE FROM verification WHERE value = ?').bind(u.id), // any half-finished sign-in challenge
+  ]);
+  await audit(c.env, actor(c), 'user.mfa-reset', u.email, clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
+});
+
+// Make two-step sign-in compulsory (or optional again) for one login. The owner and super admins are always required.
+admin.post('/users/:id/mfa-require', async (c) => {
+  const u = await target(c); if (u instanceof Response) return u;
+  const b: any = await c.req.json().catch(() => ({}));
+  const on = b?.required !== false;
+  await c.env.DB.prepare('UPDATE "user" SET "mfaRequired" = ?, "updatedAt" = ? WHERE id = ?').bind(on ? 1 : 0, nowIso(), u.id).run();
+  await audit(c.env, actor(c), on ? 'user.mfa-require' : 'user.mfa-optional', u.email, clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
 });
 
 admin.post('/users/:id/ban', async (c) => {

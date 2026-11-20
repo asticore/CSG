@@ -22,6 +22,10 @@ export interface AuthUser {
   mustChangePassword?: boolean | null;
   /** Administrator with the owner's powers. */
   superAdmin?: boolean | number | null;
+  /** Two-step sign-in is switched on for this login. */
+  twoFactorEnabled?: boolean | number | null;
+  /** An administrator made two-step sign-in compulsory for this login. */
+  mfaRequired?: boolean | number | null;
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: AuthUser; pages: Set<string>; owner: boolean; impersonatedBy: string | null; event: { id: string; name: string }; link: { slug: string; label: string; kind: string; event_id: string | null; layout: import("./forms").Layout; submit_status: string } } };

@@ -5,7 +5,7 @@ import { admin } from './admin';
 import { data } from './data';
 import { meRoutes, passwordRoute } from './me';
 import { runBackup } from './backup';
-import { isOwner, isOwnerEmail, isSuper, pagesFor } from './pages';
+import { isOwner, isOwnerEmail, isSuper, mfaRequired, mfaSetupPending, pagesFor } from './pages';
 import { training, trainingAdmin } from './training';
 import { reports } from './reports';
 import { branding, serveLogo } from './branding';
@@ -155,12 +155,70 @@ app.post('/api/setup', async (c) => {
 const AUTH_ALLOW: Record<string, string[]> = {
   '/api/auth/sign-in/email': ['POST'],
   '/api/auth/sign-out': ['POST'],
+  // Two-step sign-in. Verify runs before there is a session (the challenge) and while enrolling; the rest need a session.
+  '/api/auth/two-factor/verify-totp': ['POST'],
+  '/api/auth/two-factor/verify-backup-code': ['POST'],
+  '/api/auth/two-factor/enable': ['POST'],
+  '/api/auth/two-factor/disable': ['POST'],
+  '/api/auth/two-factor/generate-backup-codes': ['POST'],
 };
+const MFA_PATHS = new Set(Object.keys(AUTH_ALLOW).filter((p) => p.includes('/two-factor/')));
+
+/**
+ * Second step of sign-in and two-step enrolment. The code check itself is Better Auth's (per-challenge limit of 5 wrong codes,
+ * then the password is needed again; per-account lockout of 8 wrong codes in a row for 15 minutes); this adds an edge burst
+ * limit and per-IP / per-login failure counts, never lets a code be remembered per device, and keeps the raw session token
+ * out of JSON that page JavaScript can read.
+ */
+async function mfaAuth(c: any, path: string, ip: string): Promise<Response> {
+  const verify = path.endsWith('/verify-totp') || path.endsWith('/verify-backup-code');
+  if (await burstLimited(c.env, `mfa:${ip}`)) return c.json({ message: 'Too many attempts. Wait a few seconds and try again.' }, 429);
+  const si = await sessionInfo(c);
+  if (si?.impersonatedBy) return c.json({ message: 'Not available while signed in as someone else.' }, 403);
+  if (si?.user.banned) return c.json({ message: 'This login has been disabled.' }, 403);
+  const kIp = `mfa-ip:${ip}`, kUser = si ? `mfa-user:${si.user.id}` : '';
+  if (verify && ((await throttled(c.env, kIp, 20, 900, false)) || (kUser && (await throttled(c.env, kUser, 10, 900, false))))) {
+    return c.json({ message: 'Too many wrong codes. Try again in 15 minutes.' }, 429);
+  }
+  // Never "trust this device" (it would skip the second step on later sign-ins) and never ask for a session-less success.
+  const b: any = await c.req.raw.clone().json().catch(() => null);
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ message: 'Invalid request.' }, 400);
+  delete b.trustDevice;
+  delete b.disableSession;
+  const headers = new Headers(c.req.raw.headers);
+  headers.delete('content-length');
+  const res = await getAuth(c.env).handler(new Request(c.req.raw.url, { method: 'POST', headers, body: JSON.stringify(b) }));
+  const h = new Headers(res.headers);
+  h.delete('content-length');
+  h.set('cache-control', 'no-store');
+  const j: any = await res.clone().json().catch(() => null);
+  const email = si?.user.email || (isEmail(str(j?.user?.email, 254).toLowerCase()) ? str(j.user.email, 254).toLowerCase() : '');
+  if (verify && (res.status === 400 || res.status === 401)) {
+    const now = Date.now();
+    await c.env.DB.batch([kIp, ...(kUser ? [kUser] : [])].map((k) => c.env.DB.prepare('INSERT INTO login_attempt (email, ok, ts) VALUES (?, 0, ?)').bind(k, now)));
+    await audit(c.env, email || '(challenge)', 'mfa.fail', j?.code || String(res.status), ip, si?.user.id ?? null);
+  } else if (res.status === 200) {
+    if (j && typeof j === 'object') {
+      delete j.token;
+      if (j.session && typeof j.session === 'object') delete j.session.token;
+    }
+    if (verify) {
+      if (!si) await audit(c.env, email, 'login.ok', 'two-step', ip, j?.user?.id ?? null);
+      else if (!si.user.twoFactorEnabled) await audit(c.env, email, 'mfa.enabled', '', ip, si.user.id);
+      if (kUser) await clearThrottle(c.env, kUser);
+    } else if (si) {
+      await audit(c.env, email, path.endsWith('/enable') ? 'mfa.enrol-start' : path.endsWith('/disable') ? 'mfa.disabled' : 'mfa.backup-codes-new', '', ip, si.user.id);
+    }
+    return new Response(JSON.stringify(j ?? {}), { status: 200, headers: h });
+  }
+  return new Response(res.body, { status: res.status, headers: h });
+}
 
 app.all('/api/auth/*', async (c) => {
   const path = new URL(c.req.url).pathname;
   if (!AUTH_ALLOW[path]?.includes(c.req.method)) return c.json({ error: 'Not found' }, 404);
   const ip = clientIp(c);
+  if (MFA_PATHS.has(path)) return mfaAuth(c, path, ip);
   let email = '';
   const isSignIn = path.endsWith('/sign-in/email');
   const kPair = () => `in:${email}:${ip}`, kEmail = () => `in:${email}`, kIp = () => `ip:${ip}`;
@@ -179,9 +237,10 @@ app.all('/api/auth/*', async (c) => {
   const who = isEmail(email) ? email : '(invalid email)'; // never log what was typed in the email box if it is not an email
   if (res.status === 200) {
     await clearThrottle(c.env, kPair());
-    await audit(c.env, who, 'login.ok', '', ip);
-    // The session lives in the HttpOnly cookie; do not also hand the raw token to page JavaScript.
     const j: any = await res.clone().json().catch(() => null);
+    // Password right but two-step sign-in is on: no session exists yet, the browser now asks for the code (see mfaAuth).
+    await audit(c.env, who, j?.twoFactorRedirect ? 'login.password-ok' : 'login.ok', j?.twoFactorRedirect ? 'waiting for second step' : '', ip);
+    // The session lives in the HttpOnly cookie; do not also hand the raw token to page JavaScript.
     if (j && typeof j === 'object') {
       delete j.token;
       const h = new Headers(res.headers);
@@ -209,8 +268,9 @@ app.get('/api/session', async (c) => {
   const si = await sessionInfo(c);
   if (!si) return c.json({ error: 'Not signed in' }, 401);
   const u = si.user;
-  const pages = u.mustChangePassword && !si.impersonatedBy ? [] : [...(await pagesFor(c.env, u))];
-  return c.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: !!u.mustChangePassword && !si.impersonatedBy }, pages, owner: isSuper(c.env, u), primaryOwner: isOwner(c.env, u), superAdmin: !!u.superAdmin && u.role === 'admin', impersonating: !!si.impersonatedBy });
+  const setupPending = !si.impersonatedBy && mfaSetupPending(c.env, u);
+  const pages = (u.mustChangePassword || setupPending) && !si.impersonatedBy ? [] : [...(await pagesFor(c.env, u))];
+  return c.json({ user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: !!u.mustChangePassword && !si.impersonatedBy }, mfa: { enabled: !!u.twoFactorEnabled, required: mfaRequired(c.env, u), setupRequired: setupPending }, pages, owner: isSuper(c.env, u), primaryOwner: isOwner(c.env, u), superAdmin: !!u.superAdmin && u.role === 'admin', impersonating: !!si.impersonatedBy });
 });
 
 const needUser = async (c: any, next: any) => {
@@ -224,6 +284,7 @@ const needUser = async (c: any, next: any) => {
 };
 const needReady = async (c: any, next: any) => {
   if (c.get('user').mustChangePassword && !c.get('impersonatedBy')) return c.json({ error: 'Change your password first.', code: 'MUST_CHANGE_PASSWORD' }, 403);
+  if (!c.get('impersonatedBy') && mfaSetupPending(c.env, c.get('user'))) return c.json({ error: 'Set up two-step sign-in first.', code: 'MFA_SETUP_REQUIRED' }, 403);
   await next();
 };
 const needAdmin = async (c: any, next: any) => {
@@ -355,7 +416,7 @@ app.get('*', async (c) => {
   const unauth = () => (path === '/' ? c.redirect('/login') : PORTAL_PATHS.has(path) ? c.redirect(`/login?next=${path}`) : c.text('Not found', 404));
   if (!u || u.banned) return unauth();
   if (PORTAL_PATHS.has(path)) return serve(c, '/index.html'); // app.js opens the matching tab
-  if (PAGE_ASSETS[path]) return !u.mustChangePassword && (await pagesFor(c.env, u)).has(PAGE_ASSETS[path]) ? serve(c, path) : c.text('Not found', 404);
+  if (PAGE_ASSETS[path]) return !u.mustChangePassword && !mfaSetupPending(c.env, u) && (await pagesFor(c.env, u)).has(PAGE_ASSETS[path]) ? serve(c, path) : c.text('Not found', 404);
   if (path === '/app.css') return serve(c, path);
   if (PORTAL_FILES(path)) return serve(c, path);
   return c.text('Not found', 404);

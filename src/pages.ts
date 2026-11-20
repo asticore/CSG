@@ -49,6 +49,13 @@ export const isOwnerEmail = (env: Env, email: string) => email.toLowerCase() ===
  */
 export const isSuper = (env: Env, u: AuthUser) => u.role === 'admin' && (isOwner(env, u) || !!u.superAdmin);
 
+/**
+ * Two-step sign-in is compulsory for the owner, super admins, and any login an administrator marks as required.
+ * Such a login can only reach the enrolment screen until it has turned two-step sign-in on.
+ */
+export const mfaRequired = (env: Env, u: AuthUser) => isSuper(env, u) || !!u.mfaRequired;
+export const mfaSetupPending = (env: Env, u: AuthUser) => mfaRequired(env, u) && !u.twoFactorEnabled;
+
 /** Built-in role for someone with no roles assigned. */
 export const fallbackRole = (u: { role: string; superAdmin?: unknown }) => (u.role !== 'admin' ? 'volunteer' : u.superAdmin ? 'super_admin' : 'administrator');
 

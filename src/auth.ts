@@ -1,5 +1,5 @@
 import { betterAuth } from 'better-auth';
-import { admin } from 'better-auth/plugins';
+import { admin, twoFactor } from 'better-auth/plugins';
 import { D1Dialect } from 'kysely-d1';
 import type { Env } from './types';
 import { hashPassword, verifyPassword } from './password';
@@ -25,6 +25,7 @@ export function createAuth(env: Env) {
       additionalFields: {
         mustChangePassword: { type: 'boolean', required: false, defaultValue: false, input: false },
         superAdmin: { type: 'boolean', required: false, defaultValue: false, input: false },
+        mfaRequired: { type: 'boolean', required: false, defaultValue: false, input: false },
       },
     },
     session: {
@@ -40,6 +41,11 @@ export function createAuth(env: Env) {
       customRules: {
         '/sign-in/email': { window: 60, max: 5 },
         '/change-password': { window: 60, max: 5 },
+        '/two-factor/verify-totp': { window: 60, max: 10 },
+        '/two-factor/verify-backup-code': { window: 60, max: 10 },
+        '/two-factor/enable': { window: 60, max: 5 },
+        '/two-factor/disable': { window: 60, max: 5 },
+        '/two-factor/generate-backup-codes': { window: 60, max: 5 },
       },
     },
     advanced: {
@@ -47,7 +53,17 @@ export function createAuth(env: Env) {
       ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] },
       defaultCookieAttributes: { httpOnly: true, secure, sameSite: 'lax', path: '/' },
     },
-    plugins: [admin({ defaultRole: 'user', adminRoles: ['admin'], allowImpersonatingAdmins: true, impersonationSessionDuration: 60 * 60, bannedUserMessage: 'This login has been disabled. Contact an administrator.' })],
+    plugins: [
+      twoFactor({
+        issuer: 'CSG Portal',
+        totpOptions: { digits: 6, period: 30 },
+        backupCodeOptions: { amount: 10, length: 10, storeBackupCodes: 'encrypted' },
+        // Per-account lockout across every challenge: 8 wrong codes in a row locks second-step sign-in for 15 minutes.
+        accountLockout: { enabled: true, maxFailedAttempts: 8, durationSeconds: 15 * 60 },
+        twoFactorCookieMaxAge: 5 * 60, // five minutes to enter the code after the password
+      }),
+      admin({ defaultRole: 'user', adminRoles: ['admin'], allowImpersonatingAdmins: true, impersonationSessionDuration: 60 * 60, bannedUserMessage: 'This login has been disabled. Contact an administrator.' }),
+    ],
   });
 }
 

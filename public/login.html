@@ -23,6 +23,15 @@
     <button id="go" type="submit">Sign in</button>
     <div id="m" class="msg" role="alert"></div>
   </form>
+  <form id="f2" autocomplete="off" novalidate hidden>
+    <p class="sub" id="f2h" style="margin:0 0 4px">Enter the 6-digit code from your authenticator app.</p>
+    <label for="code" id="codel">Code</label>
+    <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" spellcheck="false">
+    <button id="go2" type="submit">Verify</button>
+    <button id="alt" type="button" class="lnk">Use a backup code instead</button>
+    <button id="back" type="button" class="lnk">Back to sign in</button>
+    <div id="m2" class="msg" role="alert"></div>
+  </form>
   <p class="foot">Authorised users only. Activity is logged.<br>Forgotten your password? Ask an administrator to reset it.</p>
 </main>
 <div class="themesel" role="group" aria-label="Theme">

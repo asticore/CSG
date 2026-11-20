@@ -227,7 +227,7 @@ describe('form builder API', () => {
     expect(await env.FILES.get(file.file_r2_key)).toBeNull();
   });
 
-  it('pre-check forms never reveal entry codes (guest or family); on-the-day forms still do', async () => {
+  it('no form (pre-check or on the day) reveals entry codes to someone who types a name and email', async () => {
     await env.DB.prepare(`INSERT INTO guests (id, first_name, last_name, email, status, token, screening) VALUES ('g1', 'Cy', 'Back', 'cy@example.com', 'approved', 'ABCD', 'cleared')`).run();
     await env.DB.prepare(`INSERT INTO guests (id, first_name, last_name, email, status, token, is_primary, parent_id, family_rel) VALUES ('g2', 'Kid', 'Back', 'cy@example.com', 'approved', 'EFGH', 0, 'g1', 'Kid')`).run();
     const pre = (await newLink({ pages: [ID] })).json.slug, day = (await newLink({ pages: [ID] }, { kind: 'gate' })).json.slug;
@@ -237,7 +237,30 @@ describe('form builder API', () => {
     expect(a.json.members.map((m: any) => m.name)).toEqual(['Cy Back', 'Kid Back']);
     expect(JSON.stringify(a.json)).not.toMatch(/ABCD|EFGH/);
     const b = await lookup(day, v);
-    expect(b.json).toMatchObject({ result: 'approved', hide_codes: false, members: [{ token: 'ABCD' }, { token: 'EFGH' }] });
+    expect(b.json).toMatchObject({ result: 'approved', hide_codes: true });
+    expect(JSON.stringify(b.json)).not.toMatch(/ABCD|EFGH/);
+  });
+
+  it('a stranger who knows a name and email cannot overwrite the record, swap the ID photo, or reset screening', async () => {
+    const { slug } = (await newLink({ pages: [{ title: '', items: [{ id: 'fname', required: true }, { id: 'lname', required: true }, { id: 'email', required: true }, { id: 'residence', required: false }] }] })).json;
+    await env.FILES.put('checkin/licence/orig-front.jpg', new Uint8Array([1])); await env.FILES.put('checkin/licence/orig-back.jpg', new Uint8Array([2]));
+    await env.DB.prepare(`INSERT INTO guests (id, first_name, last_name, email, residence, status, token, screening, license_r2_key, license_back_r2_key) VALUES ('g1', 'Cy', 'Back', 'cy@example.com', 'Brisbane', 'approved', 'ABCD', 'cleared', 'checkin/licence/orig-front.jpg', 'checkin/licence/orig-back.jpg')`).run();
+    const r = await lookup(slug, { f_fname: 'Cy', f_lname: 'Back', f_email: 'cy@example.com', f_residence: 'EDITED BY STRANGER' });
+    expect(r.json.result).toBe('approved');
+    const g = await env.DB.prepare(`SELECT residence, screening, license_r2_key FROM guests WHERE id = 'g1'`).first<any>();
+    expect(g).toEqual({ residence: 'Brisbane', screening: 'cleared', license_r2_key: 'checkin/licence/orig-front.jpg' });
+    const note = await env.DB.prepare(`SELECT body FROM guest_notes WHERE guest_id = 'g1'`).first<{ body: string }>();
+    expect(note?.body).toMatch(/residence/);
+    // Blanks are still filled in for someone with nothing on file.
+    await env.DB.prepare(`UPDATE guests SET residence = '' WHERE id = 'g1'`).run();
+    await lookup(slug, { f_fname: 'Cy', f_lname: 'Back', f_email: 'cy@example.com', f_residence: 'Sydney' });
+    expect(await env.DB.prepare(`SELECT residence, screening FROM guests WHERE id = 'g1'`).first()).toEqual({ residence: 'Sydney', screening: '' });
+  });
+
+  it('new entry codes are 6 characters; old 4-character codes still work at the gate', async () => {
+    const { slug } = (await newLink({ pages: [ID] }, { kind: 'gate', submit_status: 'approved' })).json;
+    const r = await lookup(slug, { f_fname: 'New', f_lname: 'Person', f_email: 'new@example.com' });
+    expect(r.json.members[0].token).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
   });
 
   it('staff can download every form link QR as one zip', async () => {

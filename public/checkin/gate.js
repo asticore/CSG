@@ -32,7 +32,7 @@
     '</div>' +
     '<div id="gate-find" hidden>' +
       '<div class="card pad ck-searchcard">' +
-        '<label for="gate-search-input" class="thlbl" style="display:block;margin-bottom:6px">Name or 4-character code</label>' +
+        '<label for="gate-search-input" class="thlbl" style="display:block;margin-bottom:6px">Name or code</label>' +
         '<div class="gt-find"><div class="ck-search ck-bigsearch">' + ico16('search') + '<input type="search" id="gate-search-input" placeholder="Search name or enter code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></div>' +
         '<button type="button" class="b p" data-act="search">Search</button></div>' +
         '<div id="gate-search-results" class="ck-results" hidden></div>' +
@@ -181,14 +181,14 @@
   function setResults(html) { sOut.innerHTML = html; sOut.hidden = !html; }
   async function runSearch(explicit) {
     var q = sIn.value.trim(), seq = ++sSeq;
-    if (q.length < 2) { setResults(''); if (explicit) setResults('<p class="mut small" style="text-align:center;padding:10px 0">Type at least 2 letters of a name, or a 4-character code.</p>'); return; }
+    if (q.length < 2) { setResults(''); if (explicit) setResults('<p class="mut small" style="text-align:center;padding:10px 0">Type at least 2 letters of a name, or a code.</p>'); return; }
     try {
-      if (explicit && /^[A-Za-z0-9]{4}$/.test(q) && await openDetail(q, true, true)) { if (seq === sSeq) { setResults(''); sIn.value = ''; } return; }
+      if (explicit && /^[A-Za-z0-9]{4,6}$/.test(q) && await openDetail(q, true, true)) { if (seq === sSeq) { setResults(''); sIn.value = ''; } return; }
       var r = await api('GET', '/api/gate/search?q=' + encodeURIComponent(q));
       if (seq !== sSeq) return;
       var rows = r.ok ? (r.data.rows || []) : [];
       if (rows.length) setResults(rows.map(personRow).join(''));
-      else setResults('<p class="mut small" style="text-align:center;padding:10px 0">No matching guests' + (/^[A-Za-z0-9]{4}$/.test(q) ? ' or code #' + esc(q.toUpperCase()) : '') + '</p>');
+      else setResults('<p class="mut small" style="text-align:center;padding:10px 0">No matching guests' + (/^[A-Za-z0-9]{4,6}$/.test(q) ? ' or code #' + esc(q.toUpperCase()) : '') + '</p>');
     } catch (e) { /* ignore */ }
   }
 
@@ -239,8 +239,8 @@
         '<button type="button" class="ck-x" data-act="close-detail" aria-label="Close attendee">' + ico16('x') + '</button></div>' +
       alertBox +
       actBtns(g, true) +
-      '<div class="ck-det">' + row('Phone', g.phone) + row('Email', g.email) + row('Residence', g.residence) + row('Community', g.community) +
-        row('Voucher / verifier', voucher) + row('Accompanying', g.accompanying) + row('Social media', g.social_handle) + '</div>' +
+      '<div class="ck-det">' + row('Residence', g.residence) + row('Community', g.community) +
+        row('Voucher / verifier', voucher) + row('Accompanying', g.accompanying) + '</div>' +
       '<div class="ck-lbl">Driver\'s licence</div>' +
       '<div class="ck-lic2">' + photoHtml(g, 'front') + photoHtml(g, 'back') + '</div>' +
       '<div class="ck-lbl" style="margin-top:14px">Family group (' + group.length + ')</div>' +

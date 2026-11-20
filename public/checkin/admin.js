@@ -22,7 +22,7 @@
   var ico = function (n) { return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg>'; };
   var TEMPLATE = '<div class="ck-root">' +
     '<div class="ck-head"><h2>Check-in admin</h2>' +
-      '<span class="tag">Live polling (3s)</span><span class="tag g">Unique 4-character codes</span><span class="sp"></span>' +
+      '<span class="tag">Live polling (3s)</span><span class="tag g">Unique entry codes</span><span class="sp"></span>' +
       '<div class="ck-tools">' +
         '<button type="button" class="b p" data-act="import">' + ico('upload') + 'Import CSV / XLSX</button>' +
         '<input type="file" id="admin-file-input" accept=".csv,.xlsx" hidden>' +

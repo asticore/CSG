@@ -129,7 +129,7 @@ describe('form builder API', () => {
   afterAll(() => dispose());
   beforeEach(async () => {
     await reset(env);
-    await env.DB.batch(['guest_answers', 'guest_forms', 'guest_notes', 'gate_logs', 'checkin_pending', 'checkin_links', 'guests', 'login_attempt'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+    await env.DB.batch(['guest_answers', 'guest_forms', 'guest_notes', 'gate_logs', 'checkin_pending', 'checkin_links', 'forms', 'guests', 'login_attempt'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
     await env.DB.batch([env.DB.prepare('DELETE FROM form_fields WHERE builtin = 0'), env.DB.prepare('UPDATE form_fields SET archived = 0')]);
     await grant(env, 'user:admin', 'checkin');
   });
@@ -191,7 +191,10 @@ describe('form builder API', () => {
   });
 
   it('an old link (field settings, no layout) still takes submissions as before', async () => {
-    await env.DB.prepare(`INSERT INTO checkin_links (slug, label, kind, fields, expires_at) VALUES (?, 'Old', 'precheck', ?, datetime('now', '+1 day'))`).bind('A'.repeat(24), JSON.stringify(BASIC_FORM)).run();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO forms (id, name, kind, fields) VALUES (?, 'Old', 'precheck', ?)`).bind('A'.repeat(24), JSON.stringify(BASIC_FORM)),
+      env.DB.prepare(`INSERT INTO checkin_links (slug, label, form_id, expires_at) VALUES (?, 'Old', ?, datetime('now', '+1 day'))`).bind('A'.repeat(24), 'A'.repeat(24)),
+    ]);
     const cfg = (await call('GET', `/api/public/form/${'A'.repeat(24)}/config`)).json;
     expect(cfg.pages).toHaveLength(1);
     expect(cfg.pages[0].items.map((i: any) => i.id)).toEqual(['fname', 'lname', 'email', 'phone']);
@@ -304,4 +307,85 @@ describe('form builder API', () => {
     const r = await lookup(slug, { f_fname: 'Di', f_lname: 'Flag', f_email: 'di@example.com', f_phone: '0400 000 002' });
     expect(r.json.result).toBe('more_info');
   });
+
+  describe('standalone links', () => {
+    const newForm = async (extra: object = {}) => (await call('POST', '/api/checkin/forms', { user: 'admin', body: { name: 'Form A', title: 'Form A page', kind: 'precheck', preset: 'basic', ...extra } })).json.id as string;
+    const blankLink = async (extra: object = {}) => (await call('POST', '/api/checkin/links', { user: 'admin', body: { label: 'Printed poster', expires_at: FUTURE(), ...extra } })).json.slug as string;
+    const person = { f_fname: 'Cy', f_lname: 'Link', f_email: 'cy@example.com', f_phone: '0400 111 222' };
+
+    it('a link can be created with no form and shows "not available yet"; the form is never revealed', async () => {
+      const slug = await blankLink();
+      const cfg = await call('GET', `/api/public/form/${slug}/config`);
+      expect(cfg.status).toBe(200);
+      expect(cfg.json).toEqual({ state: 'unassigned' });
+      const r = await lookup(slug, person); // nothing can be submitted either
+      expect(r.status).toBe(404);
+      expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM guests').first()).toMatchObject({ n: 0 });
+      const row = (await call('GET', '/api/checkin/links', { user: 'admin' })).json.rows[0];
+      expect(row).toMatchObject({ slug, label: 'Printed poster', form_id: null, form_name: null, layout: null, live: 1 });
+    });
+
+    it('assigning a form makes the same URL work; reassigning swaps what it shows', async () => {
+      const slug = await blankLink();
+      const a = await newForm({ name: 'Form A', title: 'Page A' });
+      const b = await newForm({ name: 'Form B', title: 'Page B', kind: 'gate' });
+      expect((await call('PATCH', `/api/checkin/links/${slug}`, { user: 'admin', body: { form_id: a } })).status).toBe(200);
+      let cfg = (await call('GET', `/api/public/form/${slug}/config`)).json;
+      expect(cfg).toMatchObject({ state: 'live', title: 'Page A', kind: 'precheck' });
+      expect((await lookup(slug, person)).json).toMatchObject({ result: 'received' });
+      await call('PATCH', `/api/checkin/links/${slug}`, { user: 'admin', body: { form_id: b } });
+      cfg = (await call('GET', `/api/public/form/${slug}/config`)).json;
+      expect(cfg).toMatchObject({ title: 'Page B', kind: 'gate' });
+      // Unassign again: back to "not available yet".
+      await call('PATCH', `/api/checkin/links/${slug}`, { user: 'admin', body: { form_id: null } });
+      expect((await call('GET', `/api/public/form/${slug}/config`)).json).toEqual({ state: 'unassigned' });
+      expect((await call('PATCH', `/api/checkin/links/${slug}`, { user: 'admin', body: { form_id: 'nope' } })).status).toBe(400);
+    });
+
+    it('the link window applies to whatever form it shows', async () => {
+      const f = await newForm();
+      const later = new Date(Date.now() + 2 * 86400_000).toISOString();
+      const slug = await blankLink({ form_id: f, opens_at: later });
+      expect((await call('GET', `/api/public/form/${slug}/config`)).json.state).toBe('soon');
+      expect((await lookup(slug, person)).status).toBe(404);
+      await env.DB.prepare(`UPDATE checkin_links SET opens_at = NULL, expires_at = datetime('now', '-1 minute') WHERE slug = ?`).bind(slug).run();
+      expect((await call('GET', `/api/public/form/${slug}/config`)).status).toBe(404); // finished
+      const blank = await blankLink();
+      await env.DB.prepare(`UPDATE checkin_links SET expires_at = datetime('now', '-1 minute') WHERE slug = ?`).bind(blank).run();
+      expect((await call('GET', `/api/public/form/${blank}/config`)).status).toBe(404); // an expired empty link is just expired
+      const off = await blankLink({ form_id: f });
+      await call('PATCH', `/api/checkin/links/${off}`, { user: 'admin', body: { active: false } });
+      expect((await call('GET', `/api/public/form/${off}/config`)).status).toBe(404);
+    });
+
+    it('several links can share a form; editing the form changes all of them; deleting it unassigns them', async () => {
+      const f = await newForm({ name: 'Shared' });
+      const s1 = await blankLink({ form_id: f }), s2 = await blankLink({ form_id: f });
+      expect((await call('GET', '/api/checkin/forms', { user: 'admin' })).json.rows[0]).toMatchObject({ id: f, links: 2 });
+      await call('PATCH', `/api/checkin/forms/${f}`, { user: 'admin', body: { settings: { name: 'Shared', title: 'New title', kind: 'precheck', preset: 'basic' } } });
+      for (const s of [s1, s2]) expect((await call('GET', `/api/public/form/${s}/config`)).json.title).toBe('New title');
+      await call('DELETE', `/api/checkin/forms/${f}`, { user: 'admin' });
+      for (const s of [s1, s2]) expect((await call('GET', `/api/public/form/${s}/config`)).json).toEqual({ state: 'unassigned' });
+      expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM checkin_links').first()).toMatchObject({ n: 2 });
+    });
+
+    it('link dates can be edited without a form; the old combined create still works', async () => {
+      const slug = await blankLink();
+      const later = new Date(Date.now() + 9 * 86400_000).toISOString();
+      expect((await call('PATCH', `/api/checkin/links/${slug}`, { user: 'admin', body: { settings: { label: 'Renamed', expires_at: later } } })).status).toBe(200);
+      expect((await call('GET', '/api/checkin/links', { user: 'admin' })).json.rows[0]).toMatchObject({ label: 'Renamed' });
+      expect((await call('PATCH', `/api/checkin/links/${slug}`, { user: 'admin', body: { settings: { expires_at: new Date(Date.now() - 1000).toISOString() } } })).json.error).toMatch(/already passed/);
+      const both = await newLink({ pages: [page(['fname', true], ['lname', true], ['email', true])] }); // link + new form in one step
+      expect(both.status).toBe(200);
+      expect((await call('GET', `/api/public/form/${both.json.slug}/config`)).json.state).toBe('live');
+      expect((await call('GET', '/api/checkin/forms', { user: 'admin' })).json.rows).toHaveLength(1);
+    });
+
+    it('QR codes work for links with no form', async () => {
+      const slug = await blankLink();
+      expect((await call('GET', `/api/checkin/links/${slug}/qr.svg`, { user: 'admin', raw: true })).status).toBe(200);
+      expect((await call('GET', '/api/checkin/links-qr.zip', { user: 'admin', raw: true })).status).toBe(200);
+    });
+  });
+
 });

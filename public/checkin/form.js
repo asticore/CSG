@@ -7,7 +7,7 @@
   var icons = function () { if (window.lucide) window.lucide.createIcons(); };
 
   var MAX_BYTES = 8 * 1024 * 1024;
-  var STEPS = ['step-1-form', 'step-page', 'step-family', 'result-approved', 'result-conditional', 'result-review', 'result-received', 'result-family-done', 'result-expired', 'result-soon'];
+  var STEPS = ['step-1-form', 'step-page', 'step-family', 'result-approved', 'result-conditional', 'result-review', 'result-received', 'result-family-done', 'result-expired', 'result-soon', 'result-unassigned'];
   // The form's pages, set by the event team per link: [{ title, items: [{ id, label, type, help, options, required }] }].
   var PAGES = [{ title: '', items: [] }];
   var LIC = 'off'; // licence: required | optional | off (also decides family members' licences)
@@ -580,6 +580,7 @@
     catch (e) { renderConditions('Could not load the Conditions of Entry. Check your connection and reload the page.'); return; }
     if (res.status === 404) { show('result-expired'); return; }
     if (!res.ok) return;
+    if (d.state === 'unassigned') { document.title = 'Not available yet'; show('result-unassigned'); icons(); return; }
     if (Array.isArray(d.pages) && d.pages.length) PAGES = d.pages;
     LIC = 'off';
     PAGES.forEach(function (p) { p.items.forEach(function (it) { if (it.type === 'licence') LIC = it.required ? 'required' : 'optional'; }); });

@@ -33,6 +33,7 @@
       '<button type="button" id="admin-subtab-attendees" data-act="subtab" data-tab="attendees" class="on" aria-pressed="true">Attendees</button>' +
       '<button type="button" id="admin-subtab-movements" data-act="subtab" data-tab="movements" aria-pressed="false">Movements</button>' +
       '<button type="button" id="admin-subtab-links" data-act="subtab" data-tab="links" aria-pressed="false">Form Links</button>' +
+      '<button type="button" id="admin-subtab-forms" data-act="subtab" data-tab="forms" aria-pressed="false">Forms</button>' +
       '<button type="button" id="admin-subtab-fields" data-act="subtab" data-tab="fields" aria-pressed="false" hidden>Field Library</button>' +
       '<button type="button" id="admin-subtab-tags" data-act="subtab" data-tab="tags" aria-pressed="false" hidden>Tag Library</button>' +
     '</div>' +
@@ -76,21 +77,39 @@
       '<tbody id="admin-movements-table-body"></tbody></table></div></div></div>' +
     '<div id="admin-panel-links" hidden>' +
       '<div class="card pad" id="link-builder" style="margin-bottom:14px">' +
-        '<h3 style="margin:0" id="link-builder-title">Create a form link</h3>' +
-        '<p class="small mut" style="margin:2px 0 0">Send a pre-check form ahead of the event so the team can screen people before they arrive, or use an on-the-day form at the gate. Choose what each form asks for.</p>' +
+        '<h3 style="margin:0" id="link-builder-title">Create a link</h3>' +
+        '<p class="small mut" style="margin:2px 0 0">A link is a web address and QR code you can print or send now. It does not need a form yet: build the form later (Forms tab) and assign it here, or swap it for a different form at any time. The link only works between its start and finish dates.</p>' +
         '<div class="grid2" style="margin-top:12px">' +
-          '<label>Label (only the team sees this)<input type="text" id="link-label" maxlength="80" placeholder="e.g. Pre-check: email invite"></label>' +
-          '<label>Page title (guests see this)<input type="text" id="link-title" maxlength="120" placeholder="e.g. Chanukah in the City: pre-event check"></label>' +
-          '<label>Purpose<select id="link-kind"><option value="precheck">Pre-check (before the event)</option><option value="gate">On the day (at the gate)</option></select></label>' +
-          '<label>Event<select id="link-event"><option value="">No event (standard Conditions of Entry)</option></select></label>' +
-          '<label class="full">Status when someone submits<select id="link-submit-status" aria-describedby="link-submit-help">' +
+          '<label>Label (only the team sees this)<input type="text" id="link-label" maxlength="80" placeholder="e.g. Poster at the front door"></label>' +
+          '<label id="link-form-wrap">Form to show<select id="link-form"><option value="">No form yet (shows &quot;not available yet&quot;)</option></select></label>' +
+          '<label>Link start date<input type="datetime-local" id="link-opens" aria-describedby="link-time-help"></label>' +
+          '<label>Link finish date<input type="datetime-local" id="link-closes" aria-describedby="link-time-help"></label>' +
+          '<div class="full small mut" id="link-time-help">The link works from the start date until the finish date, whichever form it shows. Leave the start date empty to start now. Leave the finish date empty to finish when the form\'s event starts (pre-check) or the gate closes (on the day), else after 30 days.</div>' +
+        '</div>' +
+        '<div class="ck-linkacts"><button type="button" class="b p" id="link-save" data-act="link-create">' + ico('plus') + 'Create link</button>' +
+          '<button type="button" class="b" id="link-cancel" data-act="link-cancel" hidden>Cancel edit</button><span id="link-err" class="small bad-t" role="alert"></span></div>' +
+        '<div id="link-created" class="note ok" style="margin:12px 0 0" hidden><b>New link created</b>' +
+          '<div class="ck-copyrow"><input type="text" id="link-created-url" readonly aria-label="New link URL"><button type="button" class="b" id="link-created-copy" data-act="copy" data-url="">Copy</button></div>' +
+          '<div class="acts2" style="margin-top:8px"><a class="b sm" id="link-created-svg" href="#" download>' + ico('download') + 'Download QR (SVG)</a>' +
+            '<button type="button" class="b sm" id="link-created-png" data-act="qr-png" data-slug="" data-label="">' + ico('download') + 'Download QR (PNG)</button></div>' +
+          '<div class="small mut" style="margin-top:6px">Share the QR code or the link. What people see depends on the form assigned to it, now or later.</div></div>' +
+      '</div>' +
+      '<div id="admin-links-list"></div>' +
+    '</div>' +
+    '<div id="admin-panel-forms" hidden>' +
+      '<div class="card pad" id="form-builder" style="margin-bottom:14px">' +
+        '<h3 style="margin:0" id="form-builder-title">Create a form</h3>' +
+        '<p class="small mut" style="margin:2px 0 0">Build a pre-check form to send ahead of the event, or an on-the-day form for the gate. Then assign it to any link on the Form Links tab. One form can sit behind several links.</p>' +
+        '<div class="grid2" style="margin-top:12px">' +
+          '<label>Form name (only the team sees this)<input type="text" id="form-name" maxlength="80" placeholder="e.g. Pre-check: email invite"></label>' +
+          '<label>Page title (guests see this)<input type="text" id="form-title" maxlength="120" placeholder="e.g. Chanukah in the City: pre-event check"></label>' +
+          '<label>Purpose<select id="form-kind"><option value="precheck">Pre-check (before the event)</option><option value="gate">On the day (at the gate)</option></select></label>' +
+          '<label>Event<select id="form-event"><option value="">No event (standard Conditions of Entry)</option></select></label>' +
+          '<label class="full">Status when someone submits<select id="form-submit-status" aria-describedby="form-submit-help">' +
             '<option value="pending_review">Pending review (the team approves each person)</option>' +
             '<option value="approved">Approved automatically</option>' +
             '<option value="conditional">Conditional automatically (extra questions at the gate)</option></select></label>' +
-          '<div class="full small mut" id="link-submit-help" style="margin-top:-4px">Applies to new people. Someone already on file only moves up from Pending review; nobody is moved down, and Flagged / Denied people stay that way. Family members always start as Pending review. Auto-approved people still show as Not screened until the team checks them.</div>' +
-          '<label>Link start date<input type="datetime-local" id="link-opens" aria-describedby="link-time-help"></label>' +
-          '<label>Link finish date<input type="datetime-local" id="link-closes" aria-describedby="link-time-help"></label>' +
-          '<div class="full small mut" id="link-time-help">The link works from the start date until the finish date. Leave the start date empty to start now. Leave the finish date empty to finish a pre-check form when the event starts, or an on-the-day form when the gate closes (3 days if there is no event).</div>' +
+          '<div class="full small mut" id="form-submit-help" style="margin-top:-4px">Applies to new people. Someone already on file only moves up from Pending review; nobody is moved down, and Flagged / Denied people stay that way. Family members always start as Pending review. Auto-approved people still show as Not screened until the team checks them.</div>' +
         '</div>' +
         '<div class="ck-lbl" style="margin-top:14px">Pages and fields</div>' +
         '<div class="small mut">Choose what each page asks and which answers are mandatory. Fields come from the field library. ' +
@@ -98,15 +117,10 @@
           '<button type="button" class="ck-linkbtn" data-act="lay-preset" data-p="full">Full (licence, residence, voucher, family)</button>.</div>' +
         '<div id="lay-pages"></div>' +
         '<button type="button" class="b sm" data-act="lay-add-page" style="margin-top:8px">' + ico('plus') + 'Add page</button>' +
-        '<div class="ck-linkacts"><button type="button" class="b p" id="link-save" data-act="link-create">' + ico('plus') + 'Create link</button>' +
-          '<button type="button" class="b" id="link-cancel" data-act="link-cancel" hidden>Cancel edit</button><span id="link-err" class="small bad-t" role="alert"></span></div>' +
-        '<div id="link-created" class="note ok" style="margin:12px 0 0" hidden><b>New link created</b>' +
-          '<div class="ck-copyrow"><input type="text" id="link-created-url" readonly aria-label="New link URL"><button type="button" class="b" id="link-created-copy" data-act="copy" data-url="">Copy</button></div>' +
-          '<div class="acts2" style="margin-top:8px"><a class="b sm" id="link-created-svg" href="#" download>' + ico('download') + 'Download QR (SVG)</a>' +
-            '<button type="button" class="b sm" id="link-created-png" data-act="qr-png" data-slug="" data-label="">' + ico('download') + 'Download QR (PNG)</button></div>' +
-          '<div class="small mut" style="margin-top:6px">Share the QR code or the link. Anyone who scans it lands on this form.</div></div>' +
+        '<div class="ck-linkacts"><button type="button" class="b p" id="form-save" data-act="form-create">' + ico('plus') + 'Create form</button>' +
+          '<button type="button" class="b" id="form-cancel" data-act="form-cancel" hidden>Cancel edit</button><span id="form-err" class="small bad-t" role="alert"></span></div>' +
       '</div>' +
-      '<div id="admin-links-list"></div>' +
+      '<div id="admin-forms-list"></div>' +
     '</div>' +
     '<div id="admin-panel-fields" hidden>' +
       '<div class="card pad" style="margin-bottom:14px">' +
@@ -207,7 +221,7 @@
   function editing() {
     var a = document.activeElement;
     if (!a || !a.matches || !a.matches('select, input:not([type=checkbox]), textarea')) return false;
-    return !!(a.closest('#admin-table-body') || a.closest('#admin-panel-links') || a.closest('#admin-movements-table-body'));
+    return !!(a.closest('#admin-table-body') || a.closest('#admin-panel-links') || a.closest('#admin-panel-forms') || a.closest('#admin-movements-table-body'));
   }
   function keepScroll(fn) {
     var y = window.scrollY, box = $('admin-movements-scroll'), t = box ? box.scrollTop : 0, xs = $('admin-panel-attendees'), l = xs ? xs.scrollLeft : 0;
@@ -464,29 +478,54 @@
       return (pages.length > 1 ? 'Page ' + (n + 1) + (p.title ? ' (' + p.title + ')' : '') + ': ' : '') + p.items.map(function (i) { return defOf(i.id).label + (i.required ? '' : ' (optional)'); }).join(', ');
     }).join(' | ');
   }
+  function formOptions(sel) {
+    return '<option value="">No form yet</option>' + state.forms.map(function (f) {
+      return '<option value="' + esc(f.id) + '"' + (f.id === sel ? ' selected' : '') + '>' + esc(f.name + ' (' + (f.kind === 'precheck' ? 'pre-check' : 'on the day') + ')') + '</option>';
+    }).join('');
+  }
   function renderLinks() {
     keepScroll(function () {
       $('admin-links-list').innerHTML = (state.links.length > 1 ? '<div class="acts2" style="margin-bottom:8px"><a class="b sm" href="/api/checkin/links-qr.zip" download>' + ico('download') + 'Download all QR codes (zip)</a></div>' : '') + state.links.map(function (l) {
         var st = linkState(l), url = location.origin + '/f/' + l.slug, qr = '/api/checkin/links/' + encodeURIComponent(l.slug) + '/qr.svg';
         var tag = st === 'live' ? TAG_OK : st === 'disabled' || st === 'opens later' ? TAG_WARN : TAG_BAD;
+        var has = !!l.form_id;
         return '<div class="card pad ck-link"><div class="ck-linkrow"><div class="ck-linkmain"><div class="top">' +
-          '<div><b>' + esc(l.label || 'Guest form') + '</b> <span class="tag ' + tag + '">' + esc(st) + '</span><span class="tag">' + (l.kind === 'precheck' ? 'Pre-check' : 'On the day') + '</span>' + (l.event_name ? '<span class="tag">' + esc(l.event_name) + '</span>' : '') +
-            (l.submit_status === 'approved' ? '<span class="tag ' + TAG_OK + '">Auto-approves</span>' : l.submit_status === 'conditional' ? '<span class="tag ' + TAG_WARN + '">Auto-conditional</span>' : '') + '</div></div>' +
-          (l.title ? '<div class="small" style="margin-top:4px">Page title: <b>' + esc(l.title) + '</b></div>' : '') +
+          '<div><b>' + esc(l.label || 'Form link') + '</b> <span class="tag ' + tag + '">' + esc(st) + '</span>' +
+            (has ? '<span class="tag">' + (l.kind === 'precheck' ? 'Pre-check' : 'On the day') + '</span>' + (l.event_name ? '<span class="tag">' + esc(l.event_name) + '</span>' : '') +
+              (l.submit_status === 'approved' ? '<span class="tag ' + TAG_OK + '">Auto-approves</span>' : l.submit_status === 'conditional' ? '<span class="tag ' + TAG_WARN + '">Auto-conditional</span>' : '')
+              : '<span class="tag ' + TAG_WARN + '">No form assigned</span>') + '</div></div>' +
+          '<label class="small" style="display:block;margin-top:6px">Form shown by this link ' +
+            '<select data-chg="assign" data-slug="' + esc(l.slug) + '" aria-label="Form shown by ' + esc(l.label || 'this link') + '">' + formOptions(l.form_id) + '</select></label>' +
+          (has ? (l.title ? '<div class="small" style="margin-top:4px">Page title: <b>' + esc(l.title) + '</b></div>' : '') +
+            '<div class="small" style="margin-top:4px">Asks for: ' + esc(layoutSummary(l.layout)) + '</div>'
+            : '<div class="small mut" style="margin-top:4px">Anyone who opens this link sees a friendly &quot;not available yet&quot; page until you pick a form.</div>') +
           '<div class="small mut" style="margin-top:4px">' + (l.opens_at ? 'Link start date ' + esc(localDT(l.opens_at)) + ' &middot; ' : '') + 'Link finish date ' + esc(localDT(l.expires_at)) + '</div>' +
-          '<div class="small" style="margin-top:4px">Asks for: ' + esc(layoutSummary(l.layout)) + '</div>' +
           '<div class="small" style="margin-top:4px">' + esc(l.people || 0) + ' ' + (+l.people === 1 ? 'person' : 'people') + ' &middot; ' +
             '<span class="' + (+l.unscreened ? 'warn-t' : '') + '">' + esc(l.unscreened || 0) + ' not screened</span> &middot; ' +
             '<span class="' + (+l.flagged ? 'bad-t' : '') + '">' + esc(l.flagged || 0) + ' flagged</span>' +
             (+l.people ? ' &middot; <button type="button" class="ck-linkbtn" data-act="link-people" data-slug="' + esc(l.slug) + '">See people</button>' : '') + '</div>' +
           '<div class="ck-copyrow"><input type="text" readonly value="' + esc(url) + '" aria-label="Form link"><button type="button" class="b" data-act="copy" data-url="' + esc(url) + '">Copy</button></div>' +
-          '<div class="acts2"><button type="button" class="b sm" data-act="link-edit" data-slug="' + esc(l.slug) + '">' + ico('edit') + 'Edit</button>' +
+          '<div class="acts2"><button type="button" class="b sm" data-act="link-edit" data-slug="' + esc(l.slug) + '">' + ico('edit') + 'Edit dates</button>' +
           '<a class="b sm" href="' + esc(qr) + '?download=1" download>' + ico('download') + 'QR (SVG)</a>' +
           '<button type="button" class="b sm" data-act="qr-png" data-slug="' + esc(l.slug) + '" data-label="' + esc(l.label) + '">' + ico('download') + 'QR (PNG)</button>' +
           '<button type="button" class="b sm" data-act="link-toggle" data-slug="' + esc(l.slug) + '" data-active="' + (l.active ? '1' : '0') + '">' + (l.active ? 'Disable' : 'Enable') + '</button>' +
           '<button type="button" class="b sm d" data-act="link-delete" data-slug="' + esc(l.slug) + '">Delete</button></div></div>' +
           '<img class="ck-qr" src="' + esc(qr) + '" alt="QR code for ' + esc(l.label || 'form') + '" loading="lazy"></div></div>';
-      }).join('') || '<div class="card pad ck-empty" style="padding:26px 12px!important">No form links yet. Create one above to start collecting guests.</div>';
+      }).join('') || '<div class="card pad ck-empty" style="padding:26px 12px!important">No links yet. Create one above, even before the form is ready.</div>';
+    });
+  }
+  function renderForms() {
+    keepScroll(function () {
+      $('admin-forms-list').innerHTML = state.forms.map(function (f) {
+        return '<div class="card pad ck-link"><div class="ck-linkmain"><div class="top"><div><b>' + esc(f.name || 'Form') + '</b> <span class="tag">' + (f.kind === 'precheck' ? 'Pre-check' : 'On the day') + '</span>' +
+          (f.event_name ? '<span class="tag">' + esc(f.event_name) + '</span>' : '') +
+          (f.submit_status === 'approved' ? '<span class="tag ' + TAG_OK + '">Auto-approves</span>' : f.submit_status === 'conditional' ? '<span class="tag ' + TAG_WARN + '">Auto-conditional</span>' : '') +
+          '<span class="tag ' + (+f.links ? TAG_OK : TAG_WARN) + '">' + (+f.links ? 'Used by ' + esc(f.links) + ' link' + (+f.links === 1 ? '' : 's') : 'Not on any link') + '</span></div></div>' +
+          (f.title ? '<div class="small" style="margin-top:4px">Page title: <b>' + esc(f.title) + '</b></div>' : '') +
+          '<div class="small" style="margin-top:4px">Asks for: ' + esc(layoutSummary(f.layout)) + '</div>' +
+          '<div class="acts2"><button type="button" class="b sm" data-act="form-edit" data-id="' + esc(f.id) + '">' + ico('edit') + 'Edit</button>' +
+          '<button type="button" class="b sm d" data-act="form-delete" data-id="' + esc(f.id) + '" data-links="' + esc(f.links) + '">Delete</button></div></div></div>';
+      }).join('') || '<div class="card pad ck-empty" style="padding:26px 12px!important">No forms yet. Build one above, then assign it to a link.</div>';
     });
   }
   async function qrPng(slug, label) {
@@ -540,14 +579,14 @@
     if (act === 'lay-up' && items && k > 0) items.splice(k - 1, 0, items.splice(k, 1)[0]);
     else if (act === 'lay-down' && items && k < items.length - 1) items.splice(k + 1, 0, items.splice(k, 1)[0]);
     else if (act === 'lay-rm' && items) items.splice(k, 1);
-    else if (act === 'lay-add-page') { if (L.pages.length >= 10) { $('link-err').textContent = 'A form can have up to 10 pages.'; return; } L.pages.push({ title: '', items: [] }); }
+    else if (act === 'lay-add-page') { if (L.pages.length >= 10) { $('form-err').textContent = 'A form can have up to 10 pages.'; return; } L.pages.push({ title: '', items: [] }); }
     else if (act === 'lay-rm-page' && n > 0) {
       if (items.length && !confirm('Remove page ' + (n + 1) + '? Its fields move to the page before.')) return;
       L.pages[n - 1].items = L.pages[n - 1].items.concat(n - 1 === 0 ? items.filter(function (i) { return !UPLOADS[defOf(i.id).type]; }) : items);
       if (n - 1 === 0) { var up = items.filter(function (i) { return UPLOADS[defOf(i.id).type]; }); if (up.length) { if (!L.pages[n + 1]) L.pages.push({ title: '', items: [] }); L.pages[n + 1].items = up.concat(L.pages[n + 1].items); } }
       L.pages.splice(n, 1);
     }
-    $('link-err').textContent = '';
+    $('form-err').textContent = '';
     renderBuilder();
   }
   function layChange(t) {
@@ -564,57 +603,104 @@
     renderBuilder();
   }
   function fillEvents() {
-    var sel = $('link-event'), cur = sel.value;
+    var sel = $('form-event'), cur = sel.value;
     sel.innerHTML = '<option value="">No event (standard Conditions of Entry)</option>' + state.events.map(function (e) {
       return '<option value="' + esc(e.id) + '">' + esc(e.name + ' - ' + new Date(e.starts_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })) + '</option>';
     }).join('');
     sel.value = cur;
   }
+  function fillFormSelect() {
+    var sel = $('link-form'); if (!sel) return;
+    var cur = sel.value;
+    sel.innerHTML = '<option value="">No form yet (shows &quot;not available yet&quot;)</option>' + state.forms.map(function (f) {
+      return '<option value="' + esc(f.id) + '">' + esc(f.name + ' (' + (f.kind === 'precheck' ? 'pre-check' : 'on the day') + ')') + '</option>';
+    }).join('');
+    sel.value = state.forms.some(function (f) { return f.id === cur; }) ? cur : '';
+  }
+  /* form builder */
   function resetBuilder() {
-    state.editSlug = null;
+    state.editForm = null;
     state.layoutTouched = false;
-    $('link-builder-title').textContent = 'Create a form link';
+    $('form-builder-title').textContent = 'Create a form';
+    $('form-save').innerHTML = ico('plus') + 'Create form';
+    $('form-save').setAttribute('data-act', 'form-create');
+    setHidden($('form-cancel'), true);
+    $('form-name').value = ''; $('form-title').value = ''; $('form-kind').value = 'precheck'; $('form-event').value = ''; $('form-submit-status').value = 'pending_review';
+    state.layout = copyLayout(state.presets.basic || { pages: [{ title: '', items: [{ id: 'fname', required: true }, { id: 'lname', required: true }, { id: 'email', required: true }, { id: 'phone', required: true }] }] });
+    renderBuilder();
+    $('form-err').textContent = '';
+  }
+  function editForm(id) {
+    var f = state.forms.filter(function (x) { return x.id === id; })[0];
+    if (!f) return;
+    state.editForm = id;
+    $('form-builder-title').textContent = 'Edit form: ' + (f.name || 'Form');
+    $('form-save').innerHTML = 'Save changes';
+    $('form-save').setAttribute('data-act', 'form-update');
+    setHidden($('form-cancel'), false);
+    $('form-name').value = f.name || '';
+    $('form-title').value = f.title || '';
+    $('form-kind').value = f.kind === 'precheck' ? 'precheck' : 'gate';
+    $('form-event').value = f.event_id || '';
+    $('form-submit-status').value = f.submit_status || 'pending_review';
+    state.layout = copyLayout(f.layout);
+    state.layoutTouched = true;
+    renderBuilder();
+    $('form-err').textContent = '';
+    $('form-builder').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function formBody() {
+    var layout = copyLayout(state.layout);
+    layout.pages = layout.pages.filter(function (p, n) { return n === 0 || p.items.length; });
+    return { name: $('form-name').value.trim(), title: $('form-title').value.trim(), kind: $('form-kind').value, event_id: $('form-event').value, layout: layout, submit_status: $('form-submit-status').value };
+  }
+  async function saveForm(create) {
+    var body = formBody();
+    $('form-err').textContent = '';
+    try {
+      if (create) await api('POST', '/api/checkin/forms', body);
+      else await api('PATCH', '/api/checkin/forms/' + encodeURIComponent(state.editForm), { settings: body });
+      resetBuilder();
+      await Promise.all([loadForms(true), loadLinks(true)]);
+    } catch (e) { if (e.message !== 'Signed out') $('form-err').textContent = 'Could not save the form: ' + e.message; }
+  }
+  /* link box: label, start / finish dates and (when creating) the form to show */
+  function resetLinkBox() {
+    state.editSlug = null;
+    $('link-builder-title').textContent = 'Create a link';
     $('link-save').innerHTML = ico('plus') + 'Create link';
     $('link-save').setAttribute('data-act', 'link-create');
     setHidden($('link-cancel'), true);
-    $('link-label').value = ''; $('link-title').value = ''; $('link-kind').value = 'precheck'; $('link-event').value = ''; $('link-submit-status').value = 'pending_review';
-    $('link-opens').value = ''; $('link-closes').value = '';
-    state.layout = copyLayout(state.presets.basic || { pages: [{ title: '', items: [{ id: 'fname', required: true }, { id: 'lname', required: true }, { id: 'email', required: true }, { id: 'phone', required: true }] }] });
-    renderBuilder();
+    setHidden($('link-form-wrap'), false);
+    $('link-label').value = ''; $('link-form').value = ''; $('link-opens').value = ''; $('link-closes').value = '';
     $('link-err').textContent = '';
   }
   function editLink(slug) {
     var l = state.links.filter(function (x) { return x.slug === slug; })[0];
     if (!l) return;
     state.editSlug = slug;
-    $('link-builder-title').textContent = 'Edit form link: ' + (l.label || 'Form');
+    $('link-builder-title').textContent = 'Edit link: ' + (l.label || 'Form link');
     $('link-save').innerHTML = 'Save changes';
     $('link-save').setAttribute('data-act', 'link-update');
     setHidden($('link-cancel'), false);
+    setHidden($('link-form-wrap'), true); // the form is changed from the list
     $('link-label').value = l.label || '';
-    $('link-title').value = l.title || '';
-    $('link-kind').value = l.kind === 'precheck' ? 'precheck' : 'gate';
-    $('link-event').value = l.event_id || '';
-    $('link-submit-status').value = l.submit_status || 'pending_review';
     $('link-opens').value = toLocalInput(utc(l.opens_at));
     $('link-closes').value = toLocalInput(utc(l.expires_at));
-    state.layout = copyLayout(l.layout);
-    state.layoutTouched = true;
-    renderBuilder();
     $('link-err').textContent = '';
     setHidden($('link-created'), true);
     $('link-builder').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
-  /** Closing time: what was entered, else the event start (pre-check) / end (on the day), else 3 days. */
   function linkBody() {
     var opens = fromLocalInput($('link-opens').value), closes = fromLocalInput($('link-closes').value);
     if (opens === 'bad' || closes === 'bad') return 'Check the link start and finish dates.';
-    var evId = $('link-event').value, kind = $('link-kind').value; // no closing time: the server uses the event start / gate close
     if (closes && Date.parse(closes) <= Date.now()) return 'The link finish date has already passed.';
     if (opens && closes && Date.parse(opens) >= Date.parse(closes)) return 'The link finish date must be after the link start date.';
-    var layout = copyLayout(state.layout);
-    layout.pages = layout.pages.filter(function (p, n) { return n === 0 || p.items.length; });
-    return { label: $('link-label').value.trim(), title: $('link-title').value.trim(), kind: kind, event_id: evId, layout: layout, submit_status: $('link-submit-status').value, opens_at: opens || '', expires_at: closes || '', hours: 72 };
+    return { label: $('link-label').value.trim(), form_id: $('link-form').value, opens_at: opens || '', expires_at: closes || '' };
+  }
+  async function assignForm(sel) {
+    try { await api('PATCH', '/api/checkin/links/' + encodeURIComponent(sel.getAttribute('data-slug')), { form_id: sel.value || null }); await Promise.all([loadLinks(true), loadForms(true)]); }
+    catch (e) { if (e.message !== 'Signed out') alert(e.message); await loadLinks(true); }
   }
   function copyText(text, btn) {
     var done = function () { if (!btn) return; var old = btn.textContent; btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = old; }, 1500); };
@@ -641,7 +727,7 @@
       $('link-created-png').setAttribute('data-slug', j.slug);
       $('link-created-png').setAttribute('data-label', body.label || 'form');
       setHidden($('link-created'), false);
-      resetBuilder();
+      resetLinkBox();
       await loadLinks(true);
     } catch (e) { if (e.message !== 'Signed out') $('link-err').textContent = 'Could not create link: ' + e.message; }
   }
@@ -650,8 +736,8 @@
     var body = linkBody();
     if (typeof body === 'string') { $('link-err').textContent = body; return; }
     try {
-      await api('PATCH', '/api/checkin/links/' + encodeURIComponent(state.editSlug), { settings: body });
-      resetBuilder();
+      await api('PATCH', '/api/checkin/links/' + encodeURIComponent(state.editSlug), { settings: { label: body.label, opens_at: body.opens_at, expires_at: body.expires_at } });
+      resetLinkBox();
       await loadLinks(true);
     } catch (e) { if (e.message !== 'Signed out') $('link-err').textContent = 'Could not save: ' + e.message; }
   }
@@ -662,9 +748,10 @@
       var j = await api('GET', '/api/checkin/fields');
       state.defs = j.rows || []; state.canEdit = !!j.can_edit; state.presets = j.presets || {};
       setHidden($('admin-subtab-fields'), !state.canEdit);
-      if (!state.editSlug && !state.layoutTouched) resetBuilder(); else renderBuilder();
+      if (!state.editForm && !state.layoutTouched) resetBuilder(); else renderBuilder();
       if (state.tab === 'fields') renderFieldLib();
       if (state.tab === 'links') renderLinks();
+      if (state.tab === 'forms') renderForms();
     } catch (e) { /* keeps the built-in list */ }
   }
   function renderFieldLib() {
@@ -755,6 +842,17 @@
       if (force || (!editing() && !isModalOpen())) { sig.links = s; renderLinks(); }
     }
   }
+  async function loadForms(force) {
+    var j = await api('GET', '/api/checkin/forms');
+    var s = JSON.stringify(j.rows);
+    state.forms = j.rows || [];
+    fillFormSelect();
+    if (state.tab !== 'forms' && state.tab !== 'links') return;
+    if (force || s !== sig.forms) {
+      sig.forms = s;
+      if (force || (!editing() && !isModalOpen())) { if (state.tab === 'forms') renderForms(); else renderLinks(); }
+    }
+  }
   async function loadEvents() {
     try { var j = await api('GET', '/api/checkin/events'); state.events = j.rows || []; fillEvents(); } catch (e) { /* events are optional */ }
   }
@@ -763,6 +861,7 @@
     if (state.tab === 'movements') jobs.push(loadMovements(force));
     // Links feed the form filter on the attendees tab too; refresh them every poll on the links tab, otherwise every ~30s.
     if (state.tab === 'links' || force || ++state.linkTick % 10 === 0) jobs.push(loadLinks(force));
+    if (state.tab === 'links' || state.tab === 'forms' || force) jobs.push(loadForms(force));
     if (++state.tagTick % 10 === 0) jobs.push(loadTags());
     await Promise.all(jobs);
   }
@@ -775,7 +874,7 @@
 
   function switchTab(tab) {
     state.tab = tab;
-    ['attendees', 'movements', 'links', 'fields', 'tags'].forEach(function (t) {
+    ['attendees', 'movements', 'links', 'forms', 'fields', 'tags'].forEach(function (t) {
       var b = $('admin-subtab-' + t);
       b.classList.toggle('on', t === tab);
       b.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
@@ -997,7 +1096,16 @@
       case 'fld-archive': fldArchive(d.id, d.on === '1'); break;
       case 'link-create': createLink(); break;
       case 'link-update': updateLink(); break;
-      case 'link-cancel': resetBuilder(); break;
+      case 'link-cancel': resetLinkBox(); break;
+      case 'form-create': saveForm(true); break;
+      case 'form-update': saveForm(false); break;
+      case 'form-cancel': resetBuilder(); break;
+      case 'form-edit': editForm(d.id); break;
+      case 'form-delete':
+        if (!confirm(+d.links ? 'Delete this form? The ' + d.links + ' link' + (+d.links === 1 ? '' : 's') + ' using it keep working as links but show "not available yet" until you assign another form.' : 'Delete this form?')) break;
+        try { await api('DELETE', '/api/checkin/forms/' + encodeURIComponent(d.id)); await Promise.all([loadForms(true), loadLinks(true)]); }
+        catch (err) { if (err.message !== 'Signed out') alert(err.message); }
+        break;
       case 'link-edit': editLink(d.slug); break;
       case 'qr-png': qrPng(d.slug, d.label); break;
       case 'link-people':
@@ -1022,6 +1130,7 @@
     else if (t.getAttribute && t.getAttribute('data-chg') === 'status') changeStatus(t);
     else if (t.getAttribute && t.getAttribute('data-chg') === 'screen') changeScreening(t);
     else if (t.id === 'admin-filter-status' || t.id === 'admin-filter-screen' || t.id === 'admin-filter-form' || t.id === 'admin-filter-tag') renderAttendees();
+    else if (t.getAttribute && t.getAttribute('data-chg') === 'assign') assignForm(t);
     else if (t.getAttribute && t.getAttribute('data-lay')) { state.layoutTouched = true; layChange(t); }
     else if (t.id === 'fld-type') setHidden($('fld-opts-wrap'), t.value !== 'select');
     else if (t.id === 'admin-file-input') handleImport(t);
@@ -1038,8 +1147,8 @@
   function mount(el) {
     if (root) unmount();
     root = el;
-    state = { rows: [], movements: [], links: [], events: [], tab: 'attendees', editSlug: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null, sel: {}, tagTick: 0, tags: [], canTag: false, tagEdit: null, detailTags: [] };
-    sig = { rows: '', movements: '', links: '', tags: '' };
+    state = { rows: [], movements: [], links: [], forms: [], events: [], tab: 'attendees', editSlug: null, editForm: null, linkTick: 0, defs: [], canEdit: false, presets: {}, layout: { pages: [{ title: '', items: [] }] }, layoutTouched: false, fldEdit: null, sel: {}, tagTick: 0, tags: [], canTag: false, tagEdit: null, detailTags: [] };
+    sig = { rows: '', movements: '', links: '', forms: '', tags: '' };
     detailId = null; detailSeq = 0; polling = false;
     root.innerHTML = TEMPLATE;
     listen(root, 'click', onClick);
@@ -1054,6 +1163,7 @@
     listen(document, 'keydown', onKey);
     timer = setInterval(poll, 3000);
     resetBuilder();
+    resetLinkBox();
     loadFields();
     loadTags();
     loadEvents();

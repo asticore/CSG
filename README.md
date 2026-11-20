@@ -39,6 +39,10 @@ Each person's details are a `staff` record (contact, emergency contact, tags, cu
 * Every sign-in, failed sign-in, data save and admin action is written to `audit_log` (Logins -> Activity log).
 * Admin API routes verify the role server-side on each request; volunteers can only read/update their own linked record.
 
+## Observability stays OFF
+
+Workers observability (logs, traces) is deliberately disabled in `wrangler.jsonc` (`observability.enabled: false`, with logs and traces off). Do not turn it on, and keep the explicit block there so a deploy never falls back to a default. If the dashboard shows it on, redeploy from main.
+
 ## First-time setup (once)
 1. **GitHub secrets** (repo -> Settings -> Secrets and variables -> Actions):
    * `CLOUDFLARE_API_TOKEN` - create at dash.cloudflare.com/profile/api-tokens from the *Edit Cloudflare Workers* template, then add **D1: Edit**, **Workers R2 Storage: Edit** and **Zone: DNS: Edit** + **Workers Routes: Edit** for the `australianjews.com` zone.

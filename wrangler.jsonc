@@ -31,5 +31,11 @@
   // Nightly backup to R2 at 02:00 Brisbane time (16:00 UTC).
   "triggers": { "crons": ["0 16 * * *"] },
   "vars": { "BASE_URL": "https://csg.australianjews.com", "ADMIN_EMAIL": "matthewpeterman92@gmail.com" },
-  "observability": { "enabled": true }
+  // Observability must stay OFF (owner decision). Set explicitly so deploys never re-enable it.
+  "observability": {
+    "enabled": false,
+    "head_sampling_rate": 0,
+    "logs": { "enabled": false, "invocation_logs": false, "head_sampling_rate": 0, "persist": false },
+    "traces": { "enabled": false, "head_sampling_rate": 0, "persist": false }
+  }
 }

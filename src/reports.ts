@@ -65,9 +65,9 @@ reports.get('/checkin', async (c) => {
   const db = c.env.DB;
   const [links, statuses, days] = await Promise.all([
     db.prepare(
-      `SELECT l.slug, l.label, l.kind, l.created_at, l.expires_at, l.active, e.name AS event_name,
+      `SELECT l.slug, coalesce(l.label, f.name) AS label, f.kind, l.form_id, l.created_at, l.expires_at, l.active, e.name AS event_name,
               (SELECT COUNT(*) FROM guest_forms f WHERE f.link_slug = l.slug) AS people
-         FROM checkin_links l LEFT JOIN events e ON e.id = l.event_id
+         FROM checkin_links l LEFT JOIN forms f ON f.id = l.form_id LEFT JOIN events e ON e.id = f.event_id
         WHERE l.created_at < ? AND l.expires_at >= ? ORDER BY l.created_at DESC LIMIT 300`,
     ).bind(R.end, R.from).all<any>(),
     db.prepare(`SELECT status, screening, COUNT(*) AS n, SUM(checked_in) AS inside FROM guests WHERE created_at >= ? AND created_at < ? GROUP BY status, screening`).bind(R.from, R.end).all<any>(),

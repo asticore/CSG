@@ -64,18 +64,26 @@ function imageType(b: Uint8Array): { ext: string; type: string } | null {
 }
 
 type Link = { slug: string; label: string; kind: string; event_id: string | null; layout: Layout; submit_status: string };
-const LIVE_SQL = `active = 1 AND expires_at > datetime('now') AND (opens_at IS NULL OR opens_at <= datetime('now'))`;
+// A link's own window (on/off switch, start date, finish date) decides whether it works; the form it points at is what it shows.
+const LIVE_SQL = `l.active = 1 AND l.expires_at > datetime('now') AND (l.opens_at IS NULL OR l.opens_at <= datetime('now'))`;
+// Link columns plus the assigned form's settings (null when no form is assigned yet).
+const LINK_FORM_SQL = `l.slug, coalesce(f.name, l.label) AS label, f.title, f.kind, f.event_id, f.fields, f.layout, f.submit_status, l.form_id, l.opens_at, l.expires_at
+  FROM checkin_links l LEFT JOIN forms f ON f.id = l.form_id`;
 
 async function liveLink(env: Env, slug: string): Promise<Link | null> {
   if (!SLUG_RE.test(slug)) return null;
-  const r = await env.DB.prepare(`SELECT slug, label, kind, event_id, fields, layout, submit_status FROM checkin_links WHERE slug = ? AND ${LIVE_SQL}`).bind(slug).first<any>();
+  const r = await env.DB.prepare(`SELECT ${LINK_FORM_SQL} WHERE l.slug = ? AND ${LIVE_SQL} AND l.form_id IS NOT NULL AND f.id IS NOT NULL`).bind(slug).first<any>();
   return r ? { slug: r.slug, label: r.label, kind: r.kind, event_id: r.event_id, layout: linkLayout(r.layout, r.fields), submit_status: submitStatusOf(r.submit_status) } : null;
 }
-/** live = open now; soon = enabled but its start date has not come yet; dead = expired, disabled or unknown. */
-export async function linkState(env: Env, slug: string): Promise<'live' | 'soon' | 'dead'> {
+/**
+ * live = open now; soon = enabled but its start date has not come yet; dead = expired, disabled or unknown;
+ * unassigned = the link is in its window but no form is assigned to it yet (shows a friendly "not available yet" page).
+ */
+export async function linkState(env: Env, slug: string): Promise<'live' | 'soon' | 'dead' | 'unassigned'> {
   if (!SLUG_RE.test(slug)) return 'dead';
-  const r = await env.DB.prepare(`SELECT ${LIVE_SQL} AS live, (active = 1 AND expires_at > datetime('now')) AS ok FROM checkin_links WHERE slug = ?`).bind(slug).first<{ live: number; ok: number }>();
-  return !r || !r.ok ? 'dead' : r.live ? 'live' : 'soon';
+  const r = await env.DB.prepare(`SELECT ${LIVE_SQL} AS live, (l.active = 1 AND l.expires_at > datetime('now')) AS ok, f.id AS form FROM checkin_links l LEFT JOIN forms f ON f.id = l.form_id WHERE l.slug = ?`).bind(slug).first<{ live: number; ok: number; form: string | null }>();
+  if (!r || !r.ok) return 'dead';
+  return !r.form ? 'unassigned' : r.live ? 'live' : 'soon';
 }
 export const isLiveLink = async (env: Env, slug: string) => (await linkState(env, slug)) !== 'dead';
 
@@ -102,7 +110,8 @@ export const publicForm = new Hono<AppEnv>();
 publicForm.get('/:slug/config', async (c) => {
   const slug = c.req.param('slug'), state = await linkState(c.env, slug);
   if (state === 'dead') return c.json({ error: 'This form link has expired or is not valid.' }, 404);
-  const l = await c.env.DB.prepare('SELECT title, kind, event_id, fields, layout, opens_at, expires_at FROM checkin_links WHERE slug = ?').bind(slug).first<any>();
+  if (state === 'unassigned') return c.json({ state }); // nothing about any form until the team assigns one
+  const l = await c.env.DB.prepare(`SELECT ${LINK_FORM_SQL} WHERE l.slug = ?`).bind(slug).first<any>();
   const ev = l.event_id ? await c.env.DB.prepare('SELECT name, site, starts_at, ends_at, conditions FROM events WHERE id = ?').bind(l.event_id).first<any>() : null;
   return c.json({
     state, kind: l.kind, title: l.title || '', pages: publicLayout(linkLayout(l.layout, l.fields), await loadDefs(c.env)), opens_at: l.opens_at, expires_at: l.expires_at,
@@ -401,8 +410,8 @@ publicForm.get('/:slug/status', async (c) => {
   const g = p?.guestId ? await env.DB.prepare('SELECT * FROM guests WHERE id = ?').bind(p.guestId).first<Guest>() : null;
   if (!p || !g) return c.json({ result: 'stopped' });
   if (g.status === 'pending_review' || g.status === 'rejected') return c.json({ result: 'pending', watch: ref });
-  const l = await env.DB.prepare('SELECT fields, layout, kind FROM checkin_links WHERE slug = ?').bind(slug).first<any>();
-  if (!l) return c.json({ result: 'stopped' });
+  const l = await env.DB.prepare(`SELECT ${LINK_FORM_SQL} WHERE l.slug = ?`).bind(slug).first<any>();
+  if (!l || !l.form_id) return c.json({ result: 'stopped' });
   await dropRef(env, ref);
   return c.json(await outcome(env, slug, g, p, linkLayout(l.layout, l.fields), l.kind));
 });
@@ -673,7 +682,7 @@ checkinAdmin.get('/guests/:id', async (c) => {
   }
   const { license_r2_key, license_back_r2_key, phone_digits, ...rest } = g;
   const notes = await listNotes(env, id);
-  const forms = (await env.DB.prepare(`SELECT f.link_slug, f.first_at, f.last_at, l.label, l.kind, e.name AS event_name FROM guest_forms f LEFT JOIN checkin_links l ON l.slug = f.link_slug LEFT JOIN events e ON e.id = l.event_id WHERE f.guest_id = ? ORDER BY f.last_at DESC`).bind(id).all()).results
+  const forms = (await env.DB.prepare(`SELECT f.link_slug, f.first_at, f.last_at, coalesce(fm.name, l.label) AS label, fm.kind, e.name AS event_name FROM guest_forms f LEFT JOIN checkin_links l ON l.slug = f.link_slug LEFT JOIN forms fm ON fm.id = l.form_id LEFT JOIN events e ON e.id = fm.event_id WHERE f.guest_id = ? ORDER BY f.last_at DESC`).bind(id).all()).results
     .map((r: any) => ({ label: r.label || 'Deleted link', kind: r.kind, event_name: r.event_name, first_at: r.first_at, last_at: r.last_at }));
   const answers = (await env.DB.prepare(`SELECT a.field_id, a.value, a.file_r2_key IS NOT NULL AS has_file, a.file_type, a.updated_at, ff.label, ff.type FROM guest_answers a LEFT JOIN form_fields ff ON ff.id = a.field_id WHERE a.guest_id = ? ORDER BY ff.sort, ff.created_at`).bind(id).all()).results;
   const tags = (await env.DB.prepare('SELECT tag_id FROM guest_tags WHERE guest_id = ?').bind(id).all<{ tag_id: string }>()).results.map((r) => r.tag_id);
@@ -805,17 +814,29 @@ checkinAdmin.get('/events', async (c) => {
 
 checkinAdmin.get('/links', async (c) => {
   const r = await c.env.DB.prepare(
-    `SELECT l.slug, l.label, l.kind, l.event_id, e.name AS event_name, l.title, l.submit_status, l.fields, l.layout, l.opens_at, l.expires_at, l.active, l.submissions, l.created_at,
+    `SELECT l.slug, l.label AS link_label, l.form_id, f.name AS form_name, f.kind, f.event_id, e.name AS event_name, f.title, f.submit_status, f.fields, f.layout,
+            l.opens_at, l.expires_at, l.active, l.submissions, l.created_at,
             (l.active = 1 AND l.expires_at > datetime('now') AND (l.opens_at IS NULL OR l.opens_at <= datetime('now'))) AS live,
             (l.active = 1 AND l.opens_at > datetime('now')) AS soon,
-            (SELECT COUNT(*) FROM guest_forms f WHERE f.link_slug = l.slug) AS people,
-            (SELECT COUNT(*) FROM guest_forms f JOIN guests g ON g.id = f.guest_id WHERE f.link_slug = l.slug AND g.screening = '') AS unscreened,
-            (SELECT COUNT(*) FROM guest_forms f JOIN guests g ON g.id = f.guest_id WHERE f.link_slug = l.slug AND g.screening = 'flagged') AS flagged
-       FROM checkin_links l LEFT JOIN events e ON e.id = l.event_id ORDER BY l.created_at DESC`,
+            (SELECT COUNT(*) FROM guest_forms g WHERE g.link_slug = l.slug) AS people,
+            (SELECT COUNT(*) FROM guest_forms g JOIN guests gu ON gu.id = g.guest_id WHERE g.link_slug = l.slug AND gu.screening = '') AS unscreened,
+            (SELECT COUNT(*) FROM guest_forms g JOIN guests gu ON gu.id = g.guest_id WHERE g.link_slug = l.slug AND gu.screening = 'flagged') AS flagged
+       FROM checkin_links l LEFT JOIN forms f ON f.id = l.form_id LEFT JOIN events e ON e.id = f.event_id ORDER BY l.created_at DESC`,
   ).all<any>();
-  return c.json({ rows: r.results.map(({ fields, layout, ...l }) => ({ ...l, layout: linkLayout(layout, fields) })) });
+  // `label` stays the name people see for the link: its own label, else the assigned form's name.
+  return c.json({ rows: r.results.map(({ fields, layout, link_label, ...l }) => ({ ...l, label: link_label || l.form_name || 'Form link', layout: l.form_id ? linkLayout(layout, fields) : null })) });
 });
 
+/* ---------- forms: built separately from links, then assigned to one or more links ---------- */
+
+checkinAdmin.get('/forms', async (c) => {
+  const r = await c.env.DB.prepare(
+    `SELECT f.id, f.name, f.title, f.kind, f.event_id, e.name AS event_name, f.submit_status, f.fields, f.layout, f.created_at,
+            (SELECT COUNT(*) FROM checkin_links l WHERE l.form_id = f.id) AS links
+       FROM forms f LEFT JOIN events e ON e.id = f.event_id ORDER BY f.created_at DESC`,
+  ).all<any>();
+  return c.json({ rows: r.results.map(({ fields, layout, ...f }) => ({ ...f, layout: linkLayout(layout, fields) })) });
+});
 /* ---------- field library: everyone with the check-in page can read it; only the owner (super admin) can change it ---------- */
 
 checkinAdmin.get('/fields', async (c) => {
@@ -937,7 +958,8 @@ checkinAdmin.post('/guests/bulk-tag', async (c) => {
 const sqlTime = (v: unknown) => { const d = new Date(String(v ?? '')); return v && !isNaN(d.getTime()) ? d.toISOString().slice(0, 19).replace('T', ' ') : null; };
 
 /** Validates a link's settings from the admin form. */
-async function linkSettings(env: Env, b: any, prev: Layout | null = null) {
+/** Validates the form half of a request: name, page title, purpose, event, pages and fields, status on submit. */
+async function formSettings(env: Env, b: any, prev: Layout | null = null) {
   const kind = b.kind === 'precheck' ? 'precheck' : 'gate';
   const eventId = str(b.event_id, 40) || null;
   const ev = eventId ? await env.DB.prepare('SELECT starts_at, ends_at, gate_close_after_min FROM events WHERE id = ?').bind(eventId).first<any>() : null;
@@ -947,48 +969,134 @@ async function linkSettings(env: Env, b: any, prev: Layout | null = null) {
   const layout = b.layout ? validateLayout(b.layout, await loadDefs(env), keep) : PRESETS[b.preset === 'full' ? 'full' : 'basic'];
   if (typeof layout === 'string') return layout;
   const title = str(b.title, 120).replace(/[<>]/g, '');
+  if (b.submit_status !== undefined && !SUBMIT_STATUSES.includes(b.submit_status)) return 'Pick the status people get when they submit.';
+  return { name: str(b.name ?? b.label, 80) || (kind === 'precheck' ? 'Pre-check form' : 'Guest form'), title, kind, eventId, ev, layout: JSON.stringify(layout), submitStatus: submitStatusOf(b.submit_status) };
+}
+
+/**
+ * Validates the link half: its own label and window. With no finish date the link closes when the assigned form's event starts
+ * (pre-check) or the gate closes (on the day); with neither, after `hours` (30 days by default, 72 hours when created with a form).
+ */
+async function linkSettings(env: Env, b: any, form: { kind: string; ev: any } | null, defaultHours: number) {
   const opens = b.opens_at ? sqlTime(b.opens_at) : null;
   if (b.opens_at && !opens) return 'Check the link start date.';
   let expires = b.expires_at ? sqlTime(b.expires_at) : null;
   if (b.expires_at && !expires) return 'Check the link finish date.';
-  // No finish date: a pre-check form closes when the event starts; an on-the-day form when the gate closes.
-  if (!expires && ev) expires = sqlTime(kind === 'precheck' ? ev.starts_at : new Date(Date.parse(ev.ends_at) + (ev.gate_close_after_min || 0) * 60_000).toISOString());
+  const ev = form?.ev;
+  if (!expires && ev) expires = sqlTime(form!.kind === 'precheck' ? ev.starts_at : new Date(Date.parse(ev.ends_at) + (ev.gate_close_after_min || 0) * 60_000).toISOString());
   if (!expires) {
-    const hours = Math.min(Math.max(Number(b.hours) || 72, 1), 24 * 60);
+    const hours = Math.min(Math.max(Number(b.hours) || defaultHours, 1), 24 * 60);
     expires = new Date(Date.now() + hours * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
   }
   if (opens && opens >= expires) return 'The link finish date must be after the link start date.';
   if (expires <= new Date().toISOString().slice(0, 19).replace('T', ' ')) return 'The link finish date has already passed. Pick a later date (or disable the link instead).';
-  if (b.submit_status !== undefined && !SUBMIT_STATUSES.includes(b.submit_status)) return 'Pick the status people get when they submit.';
-  return { label: str(b.label, 80) || (kind === 'precheck' ? 'Pre-check form' : 'Guest form'), title, kind, eventId, layout: JSON.stringify(layout), opens, expires, submitStatus: submitStatusOf(b.submit_status) };
+  return { label: str(b.label, 80), opens, expires };
 }
 
-checkinAdmin.post('/links', async (c) => {
+const insertForm = (env: Env, id: string, v: Exclude<Awaited<ReturnType<typeof formSettings>>, string>, by: string) =>
+  env.DB.prepare('INSERT INTO forms (id, name, title, kind, event_id, layout, submit_status, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, v.name, v.title, v.kind, v.eventId, v.layout, v.submitStatus, by);
+const formEventCtx = (v: { kind: string; ev: any }) => ({ kind: v.kind, ev: v.ev });
+
+checkinAdmin.post('/forms', async (c) => {
   const b: any = await c.req.json().catch(() => ({}));
-  const v = await linkSettings(c.env, b);
+  const v = await formSettings(c.env, b && typeof b === 'object' ? b : {});
   if (typeof v === 'string') return c.json({ error: v }, 400);
-  const slug = randomSlug(24);
-  await c.env.DB.prepare(`INSERT INTO checkin_links (slug, label, title, kind, event_id, layout, opens_at, expires_at, submit_status, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(slug, v.label, v.title, v.kind, v.eventId, v.layout, v.opens, v.expires, v.submitStatus, c.get('user').id).run();
-  await audit(c.env, actor(c), 'checkin.link-create', `${v.label} (${v.kind}, until ${v.expires} UTC, on submit: ${v.submitStatus})`, clientIp(c), c.get('user').id);
+  const id = randomSlug(24);
+  await insertForm(c.env, id, v, c.get('user').id).run();
+  await audit(c.env, actor(c), 'checkin.form-create', `${v.name} (${v.kind}, on submit: ${v.submitStatus})`, clientIp(c), c.get('user').id);
+  return c.json({ id });
+});
+checkinAdmin.patch('/forms/:id', async (c) => {
+  const b: any = await c.req.json().catch(() => ({}));
+  const id = c.req.param('id');
+  const cur = await c.env.DB.prepare('SELECT fields, layout FROM forms WHERE id = ?').bind(id).first<any>();
+  if (!cur) return c.json({ error: 'Not found' }, 404);
+  const v = await formSettings(c.env, b && typeof b.settings === 'object' && b.settings ? b.settings : {}, linkLayout(cur.layout, cur.fields));
+  if (typeof v === 'string') return c.json({ error: v }, 400);
+  await c.env.DB.prepare('UPDATE forms SET name = ?, title = ?, kind = ?, event_id = ?, layout = ?, submit_status = ? WHERE id = ?').bind(v.name, v.title, v.kind, v.eventId, v.layout, v.submitStatus, id).run();
+  await audit(c.env, actor(c), 'checkin.form-edit', `${v.name} (${v.kind}, on submit: ${v.submitStatus})`, clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
+});
+// Deleting a form leaves its links in place, unassigned (their QR codes then show "not available yet").
+checkinAdmin.delete('/forms/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.batch([c.env.DB.prepare('UPDATE checkin_links SET form_id = NULL WHERE form_id = ?').bind(id), c.env.DB.prepare('DELETE FROM forms WHERE id = ?').bind(id)]);
+  await audit(c.env, actor(c), 'checkin.form-delete', id.slice(0, 6) + '...', clientIp(c), c.get('user').id);
+  return c.json({ ok: true });
+});
+
+// A link can be created on its own (no form), or with a form to assign (`form_id`), or with a brand new form built from the same body.
+checkinAdmin.post('/links', async (c) => {
+  const raw: any = await c.req.json().catch(() => ({}));
+  const b = raw && typeof raw === 'object' ? raw : {};
+  const by = c.get('user').id;
+  let formId: string | null = str(b.form_id, 40) || null, ctx: { kind: string; ev: any } | null = null, newForm: Exclude<Awaited<ReturnType<typeof formSettings>>, string> | null = null;
+  if (formId) {
+    const f = await c.env.DB.prepare('SELECT kind, event_id FROM forms WHERE id = ?').bind(formId).first<any>();
+    if (!f) return c.json({ error: 'That form no longer exists.' }, 400);
+    ctx = { kind: f.kind, ev: f.event_id ? await c.env.DB.prepare('SELECT starts_at, ends_at, gate_close_after_min FROM events WHERE id = ?').bind(f.event_id).first<any>() : null };
+  } else if (b.layout || b.kind || b.preset) {
+    const v = await formSettings(c.env, b);
+    if (typeof v === 'string') return c.json({ error: v }, 400);
+    newForm = v; ctx = formEventCtx(v); formId = randomSlug(24);
+  }
+  const v = await linkSettings(c.env, b, ctx, ctx ? 72 : 720);
+  if (typeof v === 'string') return c.json({ error: v }, 400);
+  const slug = randomSlug(24), label = v.label || newForm?.name || 'Form link';
+  const stmts = [];
+  if (newForm) stmts.push(insertForm(c.env, formId!, newForm, by));
+  stmts.push(c.env.DB.prepare('INSERT INTO checkin_links (slug, label, form_id, opens_at, expires_at, created_by) VALUES (?, ?, ?, ?, ?, ?)').bind(slug, label, formId, v.opens, v.expires, by));
+  await c.env.DB.batch(stmts);
+  await audit(c.env, actor(c), 'checkin.link-create', `${label} (${formId ? 'form assigned' : 'no form yet'}, until ${v.expires} UTC)`, clientIp(c), by);
   return c.json({ slug, url: `${new URL(c.req.url).origin}/f/${slug}` });
 });
 checkinAdmin.patch('/links/:slug', async (c) => {
-  const b: any = await c.req.json().catch(() => ({}));
-  const slug = c.req.param('slug');
-  if (b.settings) {
-    const cur = await c.env.DB.prepare('SELECT fields, layout FROM checkin_links WHERE slug = ?').bind(slug).first<any>();
-    if (!cur) return c.json({ error: 'Not found' }, 404);
-    const v = await linkSettings(c.env, b.settings, linkLayout(cur.layout, cur.fields));
-    if (typeof v === 'string') return c.json({ error: v }, 400);
-    const r = await c.env.DB.prepare('UPDATE checkin_links SET label = ?, title = ?, kind = ?, event_id = ?, layout = ?, opens_at = ?, expires_at = ?, submit_status = ? WHERE slug = ?')
-      .bind(v.label, v.title, v.kind, v.eventId, v.layout, v.opens, v.expires, v.submitStatus, slug).run();
-    if (!r.meta.changes) return c.json({ error: 'Not found' }, 404);
-    await audit(c.env, actor(c), 'checkin.link-edit', `${v.label} (${v.kind}, until ${v.expires} UTC, on submit: ${v.submitStatus})`, clientIp(c), c.get('user').id);
+  const raw: any = await c.req.json().catch(() => ({}));
+  const b = raw && typeof raw === 'object' ? raw : {};
+  const slug = c.req.param('slug'), by = c.get('user').id;
+  const cur = SLUG_RE.test(slug) ? await c.env.DB.prepare('SELECT form_id FROM checkin_links WHERE slug = ?').bind(slug).first<{ form_id: string | null }>() : null;
+  if (!cur) return c.json({ error: 'Not found' }, 404);
+  // Assign, reassign or unassign: the same link and QR code then shows a different form.
+  if ('form_id' in b) {
+    const formId = str(b.form_id, 40) || null;
+    if (formId && !(await c.env.DB.prepare('SELECT 1 FROM forms WHERE id = ?').bind(formId).first())) return c.json({ error: 'That form no longer exists.' }, 400);
+    await c.env.DB.prepare('UPDATE checkin_links SET form_id = ? WHERE slug = ?').bind(formId, slug).run();
+    await audit(c.env, actor(c), formId ? 'checkin.link-assign' : 'checkin.link-unassign', `${slug.slice(0, 6)}... -> ${formId ? formId.slice(0, 6) + '...' : 'no form'}`, clientIp(c), by);
+    return c.json({ ok: true });
+  }
+  if (b.settings && typeof b.settings === 'object') {
+    const st = b.settings;
+    let ctx: { kind: string; ev: any } | null = null;
+    // Form settings sent with the link (older clients) edit the form this link currently shows.
+    if (cur.form_id && (st.layout || st.kind || st.preset)) {
+      const f = await c.env.DB.prepare('SELECT fields, layout FROM forms WHERE id = ?').bind(cur.form_id).first<any>();
+      const fv = f ? await formSettings(c.env, st, linkLayout(f.layout, f.fields)) : null;
+      if (typeof fv === 'string') return c.json({ error: fv }, 400);
+      if (fv) {
+        ctx = formEventCtx(fv);
+        const lv = await linkSettings(c.env, st, ctx, 72);
+        if (typeof lv === 'string') return c.json({ error: lv }, 400);
+        await c.env.DB.batch([
+          c.env.DB.prepare('UPDATE forms SET name = ?, title = ?, kind = ?, event_id = ?, layout = ?, submit_status = ? WHERE id = ?').bind(fv.name, fv.title, fv.kind, fv.eventId, fv.layout, fv.submitStatus, cur.form_id),
+          c.env.DB.prepare('UPDATE checkin_links SET label = ?, opens_at = ?, expires_at = ? WHERE slug = ?').bind(lv.label || fv.name, lv.opens, lv.expires, slug),
+        ]);
+        await audit(c.env, actor(c), 'checkin.link-edit', `${lv.label || fv.name} (until ${lv.expires} UTC)`, clientIp(c), by);
+        return c.json({ ok: true });
+      }
+    }
+    if (cur.form_id) {
+      const f = await c.env.DB.prepare('SELECT f.kind, e.starts_at, e.ends_at, e.gate_close_after_min FROM forms f LEFT JOIN events e ON e.id = f.event_id WHERE f.id = ?').bind(cur.form_id).first<any>();
+      if (f) ctx = { kind: f.kind, ev: f.starts_at ? f : null };
+    }
+    const lv = await linkSettings(c.env, st, ctx, ctx ? 72 : 720);
+    if (typeof lv === 'string') return c.json({ error: lv }, 400);
+    await c.env.DB.prepare('UPDATE checkin_links SET label = ?, opens_at = ?, expires_at = ? WHERE slug = ?').bind(lv.label || 'Form link', lv.opens, lv.expires, slug).run();
+    await audit(c.env, actor(c), 'checkin.link-edit', `${lv.label || 'Form link'} (until ${lv.expires} UTC)`, clientIp(c), by);
     return c.json({ ok: true });
   }
   await c.env.DB.prepare('UPDATE checkin_links SET active = ? WHERE slug = ?').bind(b.active ? 1 : 0, slug).run();
-  await audit(c.env, actor(c), b.active ? 'checkin.link-enable' : 'checkin.link-disable', slug.slice(0, 6) + '...', clientIp(c), c.get('user').id);
+  await audit(c.env, actor(c), b.active ? 'checkin.link-enable' : 'checkin.link-disable', slug.slice(0, 6) + '...', clientIp(c), by);
   return c.json({ ok: true });
 });
 // Every form link's QR code in one zip (SVG files), for printing or sending out together.

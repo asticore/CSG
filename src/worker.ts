@@ -96,8 +96,11 @@ app.use('/api/*', async (c, next) => {
   for (const part of parts) { buf.set(part, off); off += part.byteLength; }
   const headers = new Headers(c.req.raw.headers);
   headers.delete('transfer-encoding');
-  headers.set('content-length', String(total));
-  c.req.raw = new Request(c.req.raw.url, { method: c.req.raw.method, headers, body: buf });
+  // A JSON body of literally `null` would make handlers that read `body.field` throw (a 500). Treat it as an empty object.
+  let out: Uint8Array<ArrayBuffer> = buf;
+  if ((headers.get('content-type') || '').includes('json') && total <= 8 && new TextDecoder().decode(buf).trim() === 'null') out = new Uint8Array([123, 125]);
+  headers.set('content-length', String(out.byteLength));
+  c.req.raw = new Request(c.req.raw.url, { method: c.req.raw.method, headers, body: out });
   await next();
 });
 

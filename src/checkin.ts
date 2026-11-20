@@ -561,6 +561,16 @@ async function gateStats(env: Env, eventId = '') {
   ).bind(...(eventId ? [eventId, eventId, eventId] : [])).first<{ inside: number; totalIn: number; totalOut: number; denied: number }>();
   return r || { inside: 0, totalIn: 0, totalOut: 0, denied: 0 };
 }
+// D1 refuses LIKE patterns over 50 bytes (a 500 for multi-byte input), so cap the pattern by its UTF-8 size.
+const likePattern = (q: string) => {
+  let out = '';
+  for (const ch of q) {
+    const piece = /[%_\\]/.test(ch) ? '\\' + ch : ch, next = out + piece;
+    if (new TextEncoder().encode(`%${next}%`).length > 50) break;
+    out = next;
+  }
+  return `%${out}%`;
+};
 const recent = async (env: Env, limit: number, eventId = '') =>
   (await env.DB.prepare(`SELECT id, timestamp, token, guest_name, action, status_at_time, operator_name FROM gate_logs WHERE action IN ('CHECK IN', 'CHECK OUT', 'DENIED') ${eventId ? 'AND event_id = ?' : ''} ORDER BY id DESC LIMIT ?`).bind(...(eventId ? [eventId, limit] : [limit])).all()).results;
 
@@ -576,7 +586,7 @@ gate.use('/guest/*', gateLookupLimit);
 gate.get('/search', async (c) => {
   const q = str(c.req.query('q'), 60).toLowerCase();
   if (q.length < 2) return c.json({ rows: [] });
-  const like = `%${q.replace(/[%_\\]/g, (m) => '\\' + m)}%`;
+  const like = likePattern(q);
   const r = await c.env.DB.prepare(
     `SELECT first_name, last_name, token, status, checked_in FROM guests WHERE lower(first_name || ' ' || last_name) LIKE ? ESCAPE '\\' ORDER BY last_name, first_name LIMIT 25`,
   ).bind(like).all();
@@ -777,7 +787,7 @@ checkinAdmin.post('/import', async (c) => {
 checkinAdmin.get('/movements', async (c) => {
   const where: string[] = [], args: unknown[] = [];
   const q = str(c.req.query('q'), 80).toLowerCase();
-  if (q) { where.push(`(lower(guest_name) LIKE ? ESCAPE '\\' OR lower(token) LIKE ? ESCAPE '\\' OR lower(coalesce(detail, '')) LIKE ? ESCAPE '\\')`); const like = `%${q.replace(/[%_\\]/g, (m) => '\\' + m)}%`; args.push(like, like, like); }
+  if (q) { where.push(`(lower(guest_name) LIKE ? ESCAPE '\\' OR lower(token) LIKE ? ESCAPE '\\' OR lower(coalesce(detail, '')) LIKE ? ESCAPE '\\')`); const like = likePattern(q); args.push(like, like, like); }
   const action = str(c.req.query('action'), 30).toUpperCase();
   if (action) { where.push('action = ?'); args.push(action); }
   const from = str(c.req.query('from'), 10), to = str(c.req.query('to'), 10);

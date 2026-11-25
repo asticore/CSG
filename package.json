@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "better-auth": "^1.7.25",
-    "hono": "^4.13.16",
+    "hono": "^4.13.19",
     "kysely": "^0.29.8",
     "kysely-d1": "^0.4.0",
     "leaflet": "^1.9.4",
